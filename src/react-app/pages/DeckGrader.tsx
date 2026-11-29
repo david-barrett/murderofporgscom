@@ -7,6 +7,7 @@ import {
 import { 
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend 
 } from 'recharts';
+import { PageViewMetrics } from "../components/PageViewMetrics";
 import { Seo } from '../components/Seo';
 import { CardPreviewModal, type CardPreviewState } from '../components/CardPreviewModal';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
@@ -1243,6 +1244,7 @@ const mainDeckPool = useMemo(
           preview={previewCard}
           onClose={() => setPreviewCard(null)}
         />
+        <PageViewMetrics route="deckGrader" />
       </div>
     </>
   );

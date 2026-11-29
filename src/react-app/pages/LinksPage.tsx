@@ -56,6 +56,15 @@ export function LinksPage() {
 					</a>
 				</div>
 			</li>
+			<li>
+				<a
+					href="assets"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					Assets
+				</a>
+			</li>
 			</ul>
 			<PageViewMetrics route="links" />
 			</section>

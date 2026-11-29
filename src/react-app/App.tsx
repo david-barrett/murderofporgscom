@@ -7,6 +7,7 @@ import { DebugStatsPage } from "./pages/DebugStatsPage";
 import { HomePage } from "./pages/HomePage";
 import { LinksPage } from "./pages/LinksPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { AssetsPage } from "./pages/AssetsPage";
 import DeckGrader from "./pages/DeckGrader";
 
 import "./App.css";
@@ -24,6 +25,7 @@ export default function App() {
 					<Route path="blog/tag/:tagSlug" element={<BlogTagPage />} />
 					<Route path="blog/:slug" element={<BlogPostPage />} />
 					<Route path="debug/stats" element={<DebugStatsPage />} />
+					<Route path="assets" element={<AssetsPage />} />
 					<Route path="*" element={<NotFoundPage />} />
 				</Route>
 			</Routes>

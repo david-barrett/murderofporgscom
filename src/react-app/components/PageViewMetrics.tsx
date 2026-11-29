@@ -6,6 +6,8 @@ export const ROUTE_METRICS_SLUG = {
 	home: "route-home",
 	links: "route-links",
 	blog: "route-blog",
+	assets: "route-assets",
+	deckGrader: "route-deckgrader",
 } as const;
 
 export type RouteMetricsKey = keyof typeof ROUTE_METRICS_SLUG;
