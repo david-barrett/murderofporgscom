@@ -3,7 +3,7 @@ import {
 	Award,
 	BarChart3,
 	Bookmark,
-	Calendar,
+	// Calendar,
 	ChevronLeft,
 	ChevronRight,
 	// Clock,
@@ -59,7 +59,7 @@ const SLIDE_META = [
 	{ id: "pairings", label: "Leaders & Bases" },
 	{ id: "matchups", label: "Rivalries" },
 	// { id: "clock", label: "Time of Day" },
-	{ id: "months", label: "By Month" },
+	// { id: "months", label: "By Month" },
 	{ id: "poster", label: "Share Card" },
 ] as const;
 
@@ -355,10 +355,10 @@ export default function WrappedPage() {
 		// 	return computeWrappedSummary(DEMO_WRAPPED_PAYLOAD, (cardCache ?? {}) as CardCache).hourlyActivity;
 		// }, [summary]);
 
-	const monthlyPreviewData = useMemo(() => {
-		if (summary.hasTimestamps) return summary.monthlyDecks;
-		return computeWrappedSummary(DEMO_WRAPPED_PAYLOAD, (cardCache ?? {}) as CardCache).monthlyDecks;
-	}, [summary]);
+	// const monthlyPreviewData = useMemo(() => {
+	// 	if (summary.hasTimestamps) return summary.monthlyDecks;
+	// 	return computeWrappedSummary(DEMO_WRAPPED_PAYLOAD, (cardCache ?? {}) as CardCache).monthlyDecks;
+	// }, [summary]);
 
 	const renderSlide = (idx: number) => {
 		switch (idx) {
@@ -814,59 +814,59 @@ export default function WrappedPage() {
 			// 		</div>
 			// 	);
 
-			case 4:
-				return (
-					<div className="space-y-4 text-left">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<div>
-								<p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300">
-									Meta Journey
-								</p>
-								<h3 className="mt-1 text-2xl font-extrabold text-white">Decks by Month</h3>
-							</div>
-							<span
-								className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
-									summary.hasTimestamps
-										? "border-emerald-500/30 bg-emerald-950/40 text-emerald-300"
-										: "border-amber-500/30 bg-amber-950/40 text-amber-200"
-								}`}
-							>
-								<Calendar className="h-3.5 w-3.5" />
-								{summary.hasTimestamps
-									? `${summary.monthlyDecks.length} active months`
-									: "Preview (needs timestamped logs)"}
-							</span>
-						</div>
+			// case 5:
+			// 	return (
+			// 		<div className="space-y-4 text-left">
+			// 			<div className="flex flex-wrap items-center justify-between gap-2">
+			// 				<div>
+			// 					<p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300">
+			// 						Meta Journey
+			// 					</p>
+			// 					<h3 className="mt-1 text-2xl font-extrabold text-white">Decks by Month</h3>
+			// 				</div>
+			// 				<span
+			// 					className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
+			// 						summary.hasTimestamps
+			// 							? "border-emerald-500/30 bg-emerald-950/40 text-emerald-300"
+			// 							: "border-amber-500/30 bg-amber-950/40 text-amber-200"
+			// 					}`}
+			// 				>
+			// 					<Calendar className="h-3.5 w-3.5" />
+			// 					{summary.hasTimestamps
+			// 						? `${summary.monthlyDecks.length} active months`
+			// 						: "Preview (needs timestamped logs)"}
+			// 				</span>
+			// 			</div>
 
-						<div className="grid gap-2.5 sm:grid-cols-2">
-							{monthlyPreviewData.map((m) => (
-								<div
-									key={m.month}
-									className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/75 p-3"
-								>
-									<div className="flex min-w-0 items-center gap-2.5">
-										<CardThumb card={m.topLeader} size="sm" />
-										<div className="min-w-0">
-											<div className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-												{m.label}
-											</div>
-											<div className="truncate text-sm font-bold text-white">
-												{m.topDeckName}
-											</div>
-											<div className="truncate text-xs text-slate-400">
-												{m.topLeader.name} / {m.topBase.name}
-											</div>
-										</div>
-									</div>
-									<div className="shrink-0 text-right text-xs">
-										<div className="font-bold text-emerald-400">{m.winRate}%</div>
-										<div className="text-slate-400">{m.games}g</div>
-									</div>
-								</div>
-							))}
-						</div>
-					</div>
-				);
+			// 			<div className="grid gap-2.5 sm:grid-cols-2">
+			// 				{monthlyPreviewData.map((m) => (
+			// 					<div
+			// 						key={m.month}
+			// 						className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/75 p-3"
+			// 					>
+			// 						<div className="flex min-w-0 items-center gap-2.5">
+			// 							<CardThumb card={m.topLeader} size="sm" />
+			// 							<div className="min-w-0">
+			// 								<div className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+			// 									{m.label}
+			// 								</div>
+			// 								<div className="truncate text-sm font-bold text-white">
+			// 									{m.topDeckName}
+			// 								</div>
+			// 								<div className="truncate text-xs text-slate-400">
+			// 									{m.topLeader.name} / {m.topBase.name}
+			// 								</div>
+			// 							</div>
+			// 						</div>
+			// 						<div className="shrink-0 text-right text-xs">
+			// 							<div className="font-bold text-emerald-400">{m.winRate}%</div>
+			// 							<div className="text-slate-400">{m.games}g</div>
+			// 						</div>
+			// 					</div>
+			// 				))}
+			// 			</div>
+			// 		</div>
+			// 	);
 
 			default:
 				return (
