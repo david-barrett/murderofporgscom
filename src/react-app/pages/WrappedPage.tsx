@@ -12,6 +12,7 @@ import {
 	ExternalLink,
 	Flame,
 	Layers,
+	Loader2,
 	Pause,
 	Play,
 	// RefreshCw,
@@ -146,6 +147,28 @@ export default function WrappedPage() {
 		const isBookmarkletFlow =
 			new URLSearchParams(window.location.search).get("import") === "bookmarklet";
 
+		let receivedBookmarkletData = false;
+		let timeoutId: number | undefined;
+
+		if (isBookmarkletFlow) {
+			setLocalStatus({
+				loading: true,
+				message: "Loading your decks from Karabast...",
+				isError: false,
+			});
+
+			timeoutId = window.setTimeout(() => {
+				if (!receivedBookmarkletData) {
+					setLocalStatus({
+						loading: false,
+						message:
+							"Still waiting for Karabast data. Make sure you are logged into karabast.net and click the 'Karabast -> MoP Wrapped' bookmarklet.",
+						isError: true,
+					});
+				}
+			}, 150000);
+		}
+
 		const onMessage = (event: MessageEvent) => {
 			if (!ALLOWED_KARABAST_ORIGINS.includes(event.origin as (typeof ALLOWED_KARABAST_ORIGINS)[number])) {
 				return;
@@ -153,6 +176,10 @@ export default function WrappedPage() {
 			const data = event.data as { type?: string; payload?: unknown } | null;
 			if (!data || data.type !== "MOP_WRAPPED_DATA" || !data.payload) {
 				return;
+			}
+			receivedBookmarkletData = true;
+			if (timeoutId !== undefined) {
+				window.clearTimeout(timeoutId);
 			}
 			try {
 				const normalized = parseWrappedInput(data.payload);
@@ -184,7 +211,12 @@ export default function WrappedPage() {
 				// Ignore cross-window ping errors
 			}
 		}
-		return () => window.removeEventListener("message", onMessage);
+		return () => {
+			window.removeEventListener("message", onMessage);
+			if (timeoutId !== undefined) {
+				window.clearTimeout(timeoutId);
+			}
+		};
 	}, []);
 
 	const summary = useMemo(
@@ -999,15 +1031,22 @@ export default function WrappedPage() {
 						</div>
 					</div>
 
-					{localStatus.message && (
+					{(localStatus.loading || localStatus.message) && (
 						<div
-							className={`mt-3 rounded-xl border px-3 py-2 text-xs ${
+							role="status"
+							aria-live="polite"
+							className={`mt-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
 								localStatus.isError
 									? "border-rose-500/40 bg-rose-950/40 text-rose-200"
-									: "border-emerald-500/40 bg-emerald-950/40 text-emerald-200"
+									: localStatus.loading
+										? "border-cyan-500/40 bg-cyan-950/40 text-cyan-200"
+										: "border-emerald-500/40 bg-emerald-950/40 text-emerald-200"
 							}`}
 						>
-							{localStatus.message}
+							{localStatus.loading && (
+								<Loader2 className="h-4 w-4 shrink-0 animate-spin text-cyan-300" />
+							)}
+							<span>{localStatus.message ?? "Loading decks from Karabast..."}</span>
 						</div>
 					)}
 
@@ -1135,7 +1174,21 @@ export default function WrappedPage() {
 							))}
 						</div>
 
-						<div className="min-h-[380px] py-2">{renderSlide(slideIndex)}</div>
+						<div className="min-h-[380px] py-2">
+							{localStatus.loading ? (
+								<div className="flex min-h-[360px] flex-col items-center justify-center gap-3 text-center">
+									<Loader2 className="h-8 w-8 animate-spin text-cyan-400" />
+									<p className="text-sm font-semibold text-white">
+										{localStatus.message ?? "Loading your decks from Karabast..."}
+									</p>
+									<p className="max-w-sm text-xs text-slate-400">
+										Fetching your deck stats and matchups before building your Wrapped recap.
+									</p>
+								</div>
+							) : (
+								renderSlide(slideIndex)
+							)}
+						</div>
 
 						{/* Stories Footer Navigation */}
 						<div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
@@ -1185,14 +1238,26 @@ export default function WrappedPage() {
 				) : (
 					/* Dashboard / All Cards Mode */
 					<div className="space-y-6">
-						{SLIDE_META.map((meta, idx) => (
-							<section
-								key={meta.id}
-								className="rounded-3xl border border-slate-800 bg-slate-950/90 p-5 shadow-xl"
-							>
-								{renderSlide(idx)}
-							</section>
-						))}
+						{localStatus.loading ? (
+							<div className="flex min-h-[360px] flex-col items-center justify-center gap-3 rounded-3xl border border-slate-800 bg-slate-950/90 p-5 text-center shadow-xl">
+								<Loader2 className="h-8 w-8 animate-spin text-cyan-400" />
+								<p className="text-sm font-semibold text-white">
+									{localStatus.message ?? "Loading your decks from Karabast..."}
+								</p>
+								<p className="max-w-sm text-xs text-slate-400">
+									Fetching your deck stats and matchups before building your Wrapped recap.
+								</p>
+							</div>
+						) : (
+							SLIDE_META.map((meta, idx) => (
+								<section
+									key={meta.id}
+									className="rounded-3xl border border-slate-800 bg-slate-950/90 p-5 shadow-xl"
+								>
+									{renderSlide(idx)}
+								</section>
+							))
+						)}
 					</div>
 				)}
 
