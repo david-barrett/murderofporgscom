@@ -9,6 +9,7 @@ import { LinksPage } from "./pages/LinksPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { AssetsPage } from "./pages/AssetsPage";
 import DeckGrader from "./pages/DeckGrader";
+import WrappedPage from "./pages/WrappedPage";
 
 import "./App.css";
 
@@ -21,6 +22,7 @@ export default function App() {
 					<Route path="links" element={<LinksPage />} />
 					<Route path="deckgrader" element={<DeckGrader />} />
 					<Route path="deckguide" element={<DeckGrader />} />
+					<Route path="wrapped" element={<WrappedPage />} />
 					<Route path="blog" element={<BlogIndexPage />} />
 					<Route path="blog/tag/:tagSlug" element={<BlogTagPage />} />
 					<Route path="blog/:slug" element={<BlogPostPage />} />

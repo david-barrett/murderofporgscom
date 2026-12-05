@@ -35,6 +35,9 @@ export function SiteLayout() {
 						<NavLink to="/deckgrader" className={navClass}>
 							Deck Grader
 						</NavLink>
+						{/* <NavLink to="/wrapped" className={navClass}>
+							Wrapped
+						</NavLink> */}
 					</nav>
 				</div>
 			</header>

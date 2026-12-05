@@ -34,6 +34,8 @@ function isValidSlug(slug: string): boolean {
 interface WorkerEnv extends Env {
 	GEMINI_API_KEY?: string;
 	ENABLE_GEMINI_INTERACTIONS?: string;
+	KARABAST_COOKIE?: string;
+	KARABAST_COOKE?: string;
 }
 
 const app = new Hono<{ Bindings: WorkerEnv }>();
@@ -489,6 +491,182 @@ ${sanitizedDeck ? JSON.stringify(sanitizedDeck) : "N/A"}
 		return c.json(
 			{ success: false, configured: true, error: e?.message || "Internal error generating coaching" },
 			500,
+		);
+	}
+});
+
+// ── Local Dev Karabast Wrapped Pull ─────────────────────────────────
+function isLocalHostRequest(urlStr: string): boolean {
+	try {
+		const { hostname } = new URL(urlStr);
+		return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
+	} catch {
+		return false;
+	}
+}
+
+function formatKarabastCookieHeader(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed.includes("=")) {
+		return `__Secure-next-auth.session-token=${trimmed}`;
+	}
+	return trimmed;
+}
+
+app.get("/api/dev/karabast-wrapped", async (c) => {
+	if (!isLocalHostRequest(c.req.url)) {
+		return c.json({ success: false, error: "Karabast local proxy is only available on localhost." }, 403);
+	}
+
+	const rawCookie = (c.env.KARABAST_COOKIE ?? c.env.KARABAST_COOKE ?? "").trim();
+	if (!rawCookie) {
+		return c.json(
+			{
+				success: false,
+				configured: false,
+				error: "Missing KARABAST_COOKIE in .dev.vars. Set KARABAST_COOKIE=__Secure-next-auth.session-token=<token> to pull your local Karabast stats.",
+			},
+			400,
+		);
+	}
+
+	const cookieHeader = formatKarabastCookieHeader(rawCookie);
+	const karabastHeaders = {
+		"Content-Type": "application/json",
+		Accept: "application/json",
+		Origin: "https://karabast.net",
+		Referer: "https://karabast.net/",
+		Cookie: cookieHeader,
+		"User-Agent": "MurderOfPorgs-WrappedDev/1.0",
+	};
+
+	try {
+		const [decksRes, userRes] = await Promise.all([
+			fetch("https://api.karabast.net/api/get-decks", {
+				method: "POST",
+				headers: karabastHeaders,
+				body: JSON.stringify({ decks: [] }),
+			}),
+			fetch("https://api.karabast.net/api/get-user", {
+				method: "POST",
+				headers: karabastHeaders,
+				body: JSON.stringify({}),
+			}).catch(() => null),
+		]);
+
+		if (decksRes.status === 401 || decksRes.status === 403) {
+			const hasSessionCookie = /(?:__Secure-)?next-auth\.session-token=/.test(cookieHeader);
+			return c.json(
+				{
+					success: false,
+					configured: true,
+					status: decksRes.status,
+					error: hasSessionCookie
+						? `Karabast rejected the session cookie (HTTP ${decksRes.status}). It may be expired—refresh your __Secure-next-auth.session-token from karabast.net.`
+						: `Karabast returned HTTP ${decksRes.status}. next-auth.csrf-token alone is not authenticated—set KARABAST_COOKIE="__Secure-next-auth.session-token=..." in .dev.vars.`,
+				},
+				decksRes.status,
+			);
+		}
+
+		if (!decksRes.ok) {
+			return c.json(
+				{ success: false, configured: true, error: `Karabast get-decks responded with HTTP ${decksRes.status}` },
+				502,
+			);
+		}
+
+		const rawDecks = (await decksRes.json()) as Array<Record<string, unknown>>;
+		const decks = Array.isArray(rawDecks) ? rawDecks : [];
+
+		let userProfile: { id?: string; username?: string } | null = null;
+		if (userRes && userRes.ok) {
+			try {
+				const uJson = (await userRes.json()) as { user?: { id?: string; username?: string } };
+				if (uJson?.user) {
+					userProfile = {
+						id: uJson.user.id,
+						username: uJson.user.username,
+					};
+				}
+			} catch {
+				// Ignore profile parse errors; decks are sufficient
+			}
+		}
+
+		// Enrich up to 40 decks with per-deck matchup stats while staying under Workers subrequest/connection limits
+		const MAX_ENRICHED_DECKS = 40;
+		const CONCURRENCY = 4;
+		const targets = decks.slice(0, MAX_ENRICHED_DECKS);
+		const matchupsByDeckId = new Map<string, unknown[]>();
+
+		for (let i = 0; i < targets.length; i += CONCURRENCY) {
+			const batch = targets.slice(i, i + CONCURRENCY);
+			const results = await Promise.all(
+				batch.map(async (deck) => {
+					const deckId = String(deck?.deckID ?? deck?.id ?? "").trim();
+					if (!deckId) return null;
+					try {
+						const res = await fetch(
+							`https://api.karabast.net/api/get-deck/${encodeURIComponent(deckId)}`,
+							{
+								method: "POST",
+								headers: karabastHeaders,
+								body: JSON.stringify({}),
+							},
+						);
+						if (!res.ok) return null;
+						const payload = (await res.json()) as {
+							success?: boolean;
+							deck?: { stats?: { statsByMatchup?: unknown[] } };
+						};
+						const matchups = payload?.deck?.stats?.statsByMatchup;
+						return Array.isArray(matchups) ? { deckId, matchups } : null;
+					} catch {
+						return null;
+					}
+				}),
+			);
+
+			for (const item of results) {
+				if (item) {
+					matchupsByDeckId.set(item.deckId, item.matchups);
+				}
+			}
+		}
+
+		const enrichedDecks = decks.map((deck) => {
+			const deckId = String(deck?.deckID ?? deck?.id ?? "");
+			const statsByMatchup = matchupsByDeckId.get(deckId);
+			if (!statsByMatchup) return deck;
+			const baseStats =
+				deck.stats && typeof deck.stats === "object"
+					? (deck.stats as Record<string, unknown>)
+					: { wins: 0, losses: 0, draws: 0 };
+			return {
+				...deck,
+				stats: {
+					...baseStats,
+					statsByMatchup,
+				},
+			};
+		});
+
+		return c.json({
+			success: true,
+			configured: true,
+			source: "karabast-local",
+			fetchedAt: new Date().toISOString(),
+			user: userProfile,
+			totalDecks: enrichedDecks.length,
+			enrichedMatchupDecks: matchupsByDeckId.size,
+			decks: enrichedDecks,
+		});
+	} catch (err: unknown) {
+		const message = err instanceof Error ? err.message : String(err);
+		return c.json(
+			{ success: false, configured: true, error: "Failed to connect to Karabast", details: message },
+			502,
 		);
 	}
 });

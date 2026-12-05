@@ -8,6 +8,7 @@ export const ROUTE_METRICS_SLUG = {
 	blog: "route-blog",
 	assets: "route-assets",
 	deckGrader: "route-deckgrader",
+	wrapped: "route-wrapped",
 } as const;
 
 export type RouteMetricsKey = keyof typeof ROUTE_METRICS_SLUG;
