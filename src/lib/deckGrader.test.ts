@@ -8,6 +8,7 @@ import {
   computeMetaTargetCurves,
   extractSwudbDeckId,
   findCardData,
+  getMaxCopiesForCard,
   getMinimumDeckSize,
   parseDeckListText,
 } from "./deckGrader";
@@ -261,6 +262,111 @@ describe("analyzeDeck", () => {
     expect(dataVaultResult.totalCards).toBe(60);
     expect(dataVaultResult.warnings).toEqual([]);
     expect(dataVaultResult.bonuses).toContain("Optimized Deck Thickness (60-62 cards)");
+  });
+
+  it("enforces 3-copy limit across main+side unless overridden by card text (e.g. Swarming Vulture Droid)", () => {
+    expect(
+      getMaxCopiesForCard({
+        text: "A deck can have up to 15 copies of this card.",
+      })
+    ).toBe(15);
+    expect(getMaxCopiesForCard({ text: "Ambush" })).toBe(3);
+
+    // 15 Swarming Vulture Droids + 35 other legal LAW units = 50 cards
+    const vultureDeck: DeckCard[] = [
+      makeDeckCard({
+        id: "TWI_142",
+        name: "Swarming Vulture Droid",
+        set: "JTL", // use non-rotated set to isolate copy-limit test
+        count: 15,
+        quantity: 15,
+        cost: 2,
+        arena: "Space",
+        text: "A deck can have up to 15 copies of this card.",
+        aspects: ["Cunning"],
+      }),
+      ...Array.from({ length: 11 }, (_, i) =>
+        makeDeckCard({
+          id: `LAW_${100 + i}`,
+          name: `Law Unit ${i + 1}`,
+          set: "LAW",
+          count: 3,
+          quantity: 3,
+          cost: 2,
+          arena: "Ground",
+          aspects: ["Cunning"],
+        })
+      ),
+      makeDeckCard({
+        id: "LAW_199",
+        name: "Law Filler",
+        set: "LAW",
+        count: 2,
+        quantity: 2,
+        cost: 2,
+        arena: "Ground",
+        aspects: ["Cunning"],
+      }),
+    ];
+
+    const vultureResult = analyzeDeck(vultureDeck, ["Cunning"], sampleCache, {});
+    expect(vultureResult.validForPremier).toBe(true);
+    expect(vultureResult.validForEternal).toBe(true);
+
+    // Adding 2 more of LAW_199 in sideboard -> 4 total copies violates 3-copy limit
+    const overLimitResult = analyzeDeck(
+      vultureDeck,
+      ["Cunning"],
+      sampleCache,
+      {},
+      null,
+      [
+        makeDeckCard({
+          id: "LAW_199",
+          name: "Law Filler",
+          set: "LAW",
+          count: 2,
+          quantity: 2,
+        }),
+      ]
+    );
+    expect(overLimitResult.validForPremier).toBe(false);
+    expect(overLimitResult.validForEternal).toBe(false);
+    expect(overLimitResult.premierIssues.some((m) => m.includes("max 3"))).toBe(true);
+  });
+
+  it("validates Premier ban list and set rotation while keeping Eternal legal", () => {
+    const rotatedDeck: DeckCard[] = [
+      makeDeckCard({
+        id: "SOR_059",
+        name: "2-1B Surgical Droid",
+        set: "SOR",
+        count: 3,
+        quantity: 3,
+      }),
+      ...Array.from({ length: 15 }, (_, i) =>
+        makeDeckCard({
+          id: `LAW_${200 + i}`,
+          name: `Law Card ${i + 1}`,
+          set: "LAW",
+          count: 3,
+          quantity: 3,
+        })
+      ),
+      makeDeckCard({
+        id: "ASH_018",
+        name: "Cad Bane, Still Faster than You",
+        set: "ASH",
+        count: 2,
+        quantity: 2,
+      }),
+    ];
+
+    const result = analyzeDeck(rotatedDeck, ["Cunning"], sampleCache, {});
+    expect(result.validForPremier).toBe(false);
+    expect(result.validForEternal).toBe(true);
+    expect(result.premierIssues.some((m) => m.includes("Rotated out of Premier"))).toBe(true);
+    expect(result.premierIssues.some((m) => m.includes("Banned/Suspended in Premier"))).toBe(true);
   });
 });
 

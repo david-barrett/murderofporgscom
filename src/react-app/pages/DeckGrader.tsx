@@ -234,9 +234,19 @@ export default function DeckGrader() {
         allAspects,
         resolvedCards,
         metaTargetData,
-        currentDeck.base
+        currentDeck.base,
+        currentDeck.side,
+        currentDeck.leader
       ),
-    [currentDeck.main, currentDeck.base, allAspects, resolvedCards, metaTargetData]
+    [
+      currentDeck.main,
+      currentDeck.base,
+      currentDeck.side,
+      currentDeck.leader,
+      allAspects,
+      resolvedCards,
+      metaTargetData,
+    ]
   );
 
 const mainDeckPool = useMemo(
@@ -391,13 +401,13 @@ const mainDeckPool = useMemo(
       <div className="w-full max-w-7xl mx-auto space-y-8 text-left text-slate-100 selection:bg-cyan-500 selection:text-slate-950">
         
         {/* HEADER BAR */}
-        <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-900/80 backdrop-blur-md p-6 rounded-2xl border border-slate-800/80 shadow-xl">
-          <div className="flex items-center space-x-4">
-            <div className="bg-gradient-to-br from-cyan-500 to-blue-600 p-3 rounded-xl shadow-lg shadow-cyan-500/20">
+        <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-900/80 backdrop-blur-md p-4 sm:p-6 rounded-2xl border border-slate-800/80 shadow-xl">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+            <div className="bg-gradient-to-br from-cyan-500 to-blue-600 p-3 rounded-xl shadow-lg shadow-cyan-500/20 shrink-0">
               <Crosshair className="w-6 h-6 text-slate-950 stroke-[2.5]" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-wider text-slate-100 flex items-center gap-3">
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold tracking-wider text-slate-100 flex flex-wrap items-center gap-2 sm:gap-3">
                 SWU DECK GRADER 
                 <span className="text-[10px] px-2.5 py-1 rounded-full bg-cyan-950/80 text-cyan-400 border border-cyan-800/60 font-semibold tracking-wide">
                   AUTOMATED ARCHETYPE INFERENCE
@@ -439,7 +449,7 @@ const mainDeckPool = useMemo(
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           
           {/* LEFT: DECKLIST INPUT AREA */}
-          <div className="bg-slate-900/80 backdrop-blur-md p-6 rounded-2xl border border-slate-800/80 flex flex-col space-y-4 shadow-xl">
+          <div className="bg-slate-900/80 backdrop-blur-md p-4 sm:p-6 rounded-2xl border border-slate-800/80 flex flex-col space-y-4 shadow-xl min-w-0">
             <div className="flex justify-between items-center">
               <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                 <FileText className="w-4 h-4 text-cyan-400" /> Deck List
@@ -455,7 +465,7 @@ const mainDeckPool = useMemo(
                   value={importUrl}
                   onChange={(e) => { setImportUrl(e.target.value); setImportError(''); }}
                   placeholder="Paste SWUDB URL (e.g. swudb.com/deck/view/...) or ID..."
-                  className="flex-1 bg-slate-950/90 border border-slate-800/90 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
+                  className="flex-1 min-w-0 bg-slate-950/90 border border-slate-800/90 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
                   onKeyDown={(e) => { if (e.key === 'Enter') handleSwudbImport(); }}
                 />
                 <button
@@ -490,9 +500,9 @@ const mainDeckPool = useMemo(
           </div>
 
           {/* RIGHT: GRADE, STATS & ARENA BREAKDOWN */}
-          <div className="lg:col-span-2 space-y-6 flex flex-col justify-between">
-            <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-              <div className="flex items-start md:items-center space-x-5">
+          <div className="lg:col-span-2 space-y-6 flex flex-col justify-between min-w-0">
+            <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5 w-full min-w-0">
                 <div className={`w-20 h-20 rounded-2xl border-2 flex flex-col items-center justify-center font-black shadow-lg shrink-0 ${
                   analysis.grade === 'S' ? 'text-cyan-400 border-cyan-500/50 bg-cyan-950/40 shadow-cyan-950/50' :
                   analysis.grade === 'A' ? 'text-emerald-400 border-emerald-500/50 bg-emerald-950/30 shadow-emerald-950/50' :
@@ -502,7 +512,7 @@ const mainDeckPool = useMemo(
                   <span className="text-[10px] opacity-80 uppercase tracking-widest mt-1">Grade</span>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0 flex-1 w-full">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-lg font-bold text-slate-100">{deckMeta.name || leaderName}</h2>
                     <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800 font-semibold">
@@ -636,7 +646,7 @@ const mainDeckPool = useMemo(
                   </div>
 
                   {/* STATS ROW */}
-                  <div className="flex items-center space-x-5 pt-2 border-t border-slate-800/60">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-slate-800/60">
                     <div className="text-xs text-slate-300">
                       Score: <span className="font-bold text-cyan-400 text-sm">{analysis.score}/100</span>
                     </div>
@@ -649,6 +659,45 @@ const mainDeckPool = useMemo(
                     <div className="text-xs text-slate-300">
                       Out of Aspect: <span className="font-bold text-emerald-400 text-sm">{analysis.outOfAspect}</span>
                     </div>
+                  </div>
+
+                  {/* FORMAT LEGALITY */}
+                  <div className="space-y-1.5 pt-2 border-t border-slate-800/60">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Format Legality:
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                          analysis.validForPremier
+                            ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80'
+                            : 'bg-red-950/70 text-red-300 border-red-800/80'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${analysis.validForPremier ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                        Premier: {analysis.validForPremier ? 'Legal' : 'Illegal'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                          analysis.validForEternal
+                            ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80'
+                            : 'bg-red-950/70 text-red-300 border-red-800/80'
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${analysis.validForEternal ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                        Eternal: {analysis.validForEternal ? 'Legal' : 'Illegal'}
+                      </span>
+                    </div>
+                    {(analysis.premierIssues.length > 0 || analysis.eternalIssues.length > 0) && (
+                      <ul className="space-y-0.5 text-[11px] text-red-300/90">
+                        {Array.from(new Set([...analysis.premierIssues, ...analysis.eternalIssues])).map((issue, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <span className="text-red-400 font-bold">•</span>
+                            <span>{issue}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1121,8 +1170,8 @@ const mainDeckPool = useMemo(
 
             {activeTab === 'ai' && (
               <div className="space-y-4">
-                <div className="flex justify-between items-center bg-slate-950/90 p-5 rounded-2xl border border-slate-800/90 shadow-md">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap justify-between items-center gap-3 bg-slate-950/90 p-4 sm:p-5 rounded-2xl border border-slate-800/90 shadow-md">
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                     <Sparkles className="w-4 h-4 text-cyan-400" />
                     <span className="text-xs font-bold text-slate-200 tracking-wide uppercase">AI Strategic Edge Coach</span>
                     {aiSource === 'gemini' && (
