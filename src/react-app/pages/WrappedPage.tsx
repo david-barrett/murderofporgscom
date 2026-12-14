@@ -123,10 +123,21 @@ export default function WrappedPage() {
 	const [showImportPanel, setShowImportPanel] = useState(false);
 	const [jsonDraft, setJsonDraft] = useState("");
 	const [importError, setImportError] = useState<string | null>(null);
-	const [localStatus, setLocalStatus] = useState<{ loading: boolean; message: string | null; isError: boolean }>({
-		loading: false,
-		message: null,
-		isError: false,
+	const [localStatus, setLocalStatus] = useState<{ loading: boolean; message: string | null; isError: boolean }>(() => {
+		const isBookmarkletFlow =
+			typeof window !== "undefined" &&
+			new URLSearchParams(window.location.search).get("import") === "bookmarklet";
+		return isBookmarkletFlow
+			? {
+					loading: true,
+					message: "Loading your decks from Karabast...",
+					isError: false,
+				}
+			: {
+					loading: false,
+					message: null,
+					isError: false,
+				};
 	});
 	const [copiedSnippet, setCopiedSnippet] = useState(false);
 	const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
@@ -151,12 +162,6 @@ export default function WrappedPage() {
 		let timeoutId: number | undefined;
 
 		if (isBookmarkletFlow) {
-			setLocalStatus({
-				loading: true,
-				message: "Loading your decks from Karabast...",
-				isError: false,
-			});
-
 			timeoutId = window.setTimeout(() => {
 				if (!receivedBookmarkletData) {
 					setLocalStatus({
@@ -361,8 +366,9 @@ export default function WrappedPage() {
 	// }, [summary]);
 
 	const renderSlide = (idx: number) => {
-		switch (idx) {
-			case 0:
+		const slideId = SLIDE_META[idx]?.id;
+		switch (slideId) {
+			case "overview":
 				return (
 					<div className="space-y-6 text-left">
 						<div className="flex flex-wrap items-center justify-between gap-3">
@@ -463,7 +469,7 @@ export default function WrappedPage() {
 					</div>
 				);
 
-			case 1:
+			case "decks":
 				return (
 					<div className="space-y-4 text-left">
 						<div className="flex items-center justify-between">
@@ -535,7 +541,7 @@ export default function WrappedPage() {
 					</div>
 				);
 
-			case 2:
+			case "pairings":
 				return (
 					<div className="space-y-4 text-left">
 						<div className="flex flex-wrap items-center justify-between gap-3">
@@ -635,7 +641,7 @@ export default function WrappedPage() {
 					</div>
 				);
 
-			case 3:
+			case "matchups":
 				return (
 					<div className="space-y-4 text-left">
 						<div className="flex items-center justify-between">
@@ -1143,7 +1149,10 @@ export default function WrappedPage() {
 				{viewMode === "stories" ? (
 					<div className="rounded-3xl border border-slate-800 bg-gradient-to-b from-slate-900/95 to-slate-950 p-4 shadow-2xl sm:p-6">
 						{/* Rewind-style Story Progress Segments */}
-						<div className="mb-4 grid grid-cols-7 gap-1.5">
+						<div
+							className="mb-4 grid gap-1.5"
+							style={{ gridTemplateColumns: `repeat(${SLIDE_META.length}, minmax(0, 1fr))` }}
+						>
 							{SLIDE_META.map((s, idx) => (
 								<button
 									key={s.id}

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { callGeminiWithTrace, generateHexId } from "../gemini"
 import { Deck } from "../lib/decks"
+import { filterLegalSynergyPool, type SynergyFormat } from "../lib/synergyFinder"
 
 import { PREMIER_BAN_LIST, SET_CONFIG } from "../react-app/lib/consts"; // adjust path to match your repo
 
@@ -490,6 +491,181 @@ ${sanitizedDeck ? JSON.stringify(sanitizedDeck) : "N/A"}
 	} catch (e: any) {
 		return c.json(
 			{ success: false, configured: true, error: e?.message || "Internal error generating coaching" },
+			500,
+		);
+	}
+});
+
+// ── AI Leader Synergy Finder Endpoint ───────────────────────────────
+app.post("/api/synergy", async (c) => {
+	const apiKey = c.env.GEMINI_API_KEY;
+	if (!apiKey) {
+		return c.json(
+			{
+				success: false,
+				configured: false,
+				error: "GEMINI_API_KEY is not configured in Worker environment.",
+			},
+			200,
+		);
+	}
+
+	try {
+		const body = await c.req.json<{
+			leaderId: string;
+			baseAspect?: string;
+			format?: SynergyFormat;
+			selectedSet?: string;
+		}>();
+
+		if (!body?.leaderId) {
+			return c.json({ success: false, configured: true, error: "Missing leaderId." }, 400);
+		}
+
+		const cacheMap = (cardCache ?? {}) as Record<string, any>;
+		const leaderRaw = findCachedCard(cacheMap, body.leaderId);
+		if (!leaderRaw) {
+			return c.json({ success: false, configured: true, error: `Leader ${body.leaderId} not found.` }, 404);
+		}
+
+		const format: SynergyFormat = body.format || "premier";
+		const baseAspect = body.baseAspect || "Any";
+		const selectedSet = body.selectedSet || leaderRaw.set || "";
+
+		const candidates = filterLegalSynergyPool({
+			cardCache: cacheMap,
+			leader: {
+				id: body.leaderId,
+				aspects: leaderRaw.aspects,
+				text: leaderRaw.text,
+				back_text: leaderRaw.back_text,
+				traits: leaderRaw.traits,
+			},
+			baseAspect,
+			format,
+			selectedSet,
+			maxCandidates: 180,
+		});
+
+		const compactPool = candidates
+			.map(
+				(card) =>
+					`${card.id} | ${card.name} | ${card.type} | ${card.cost}c | ${card.arena} | [${card.aspects.join(", ")}] | Traits: ${card.traits.join(", ") || "None"} | ${card.text || ""}`
+			)
+			.join("\n");
+
+		const scopeDescription =
+			format === "single_set"
+				? `Single Set (${selectedSet}) — Prerelease / Draft prep`
+				: format === "premier"
+					? "Premier (only rotated-in, non-banned cards)"
+					: "Eternal (all non-banned cards)";
+
+		const prompt = `You are an elite Star Wars: Unlimited TCG deckbuilder.
+Find the strongest, highest-synergy cards for this Leader + Base Color within the allowed card pool.
+
+Leader:
+- ID: ${body.leaderId}
+- Name: ${leaderRaw.name}${leaderRaw.subtitle ? ` — ${leaderRaw.subtitle}` : ""}
+- Aspects: ${(leaderRaw.aspects || []).join(", ") || "None"}
+- Traits: ${(leaderRaw.traits || []).join(", ") || "None"}
+- Front Ability (text): ${leaderRaw.text || "None"}
+- Deployed Unit Ability (back_text): ${leaderRaw.back_text || "None"}
+
+Base Color / Aspect Filter: ${baseAspect}
+Format / Card Pool Scope: ${scopeDescription}
+
+Return ONLY a single valid JSON object (no markdown, no backticks) with this exact structure:
+{
+  "strategy": "2-3 sentence summary explaining how this Leader's front/back abilities and Base color synergize in this format.",
+  "synergyThemes": [
+    {
+      "theme": "Short theme name (e.g. Yellow Ambush Tempo, Trait Payoffs)",
+      "explanation": "Why this mechanic/theme pairs with the Leader's text."
+    }
+  ],
+  "recommendedCards": [
+    {
+      "id": "EXACT_CARD_ID_FROM_POOL",
+      "name": "Exact Card Name",
+      "role": "Core Synergy | Curve Filler | Removal / Interaction | Finisher",
+      "reason": "Concrete explanation referencing the card's text and the Leader's front/back ability."
+    }
+  ]
+}
+
+Rules:
+- ONLY recommend cards that appear in the Legal Candidate Pool below, using their exact \`id\` and \`name\`.
+- Recommend 10 to 15 cards spanning early curve, core synergy engines, interaction, and finishers.
+- Pay close attention to the Leader's \`text\` and \`back_text\` (e.g. if the Leader cares about Ambush, specific traits, exhausted units, upgrades, events, or cost thresholds, prioritize cards that trigger or pay off those exact mechanics).
+
+Legal Candidate Pool (${candidates.length} cards):
+${compactPool}
+`;
+
+		const traceId = generateHexId(16);
+		let rawContent = "";
+		let lastErrorText = "";
+
+		const candidateModels: Array<{
+			model: string;
+			mode: "interactions" | "generateContent";
+			timeoutMs: number;
+		}> = [
+			{ model: "gemini-2.5-flash", mode: "generateContent", timeoutMs: 12000 },
+			{ model: "gemini-2.5-flash-lite", mode: "generateContent", timeoutMs: 9000 },
+		];
+
+		for (let i = 0; i < candidateModels.length; i++) {
+			const step = candidateModels[i];
+			if (i > 0) await sleep(300);
+
+			const res = await callGeminiWithTrace({
+				c,
+				traceId,
+				name: `synergy-${step.model}`,
+				model: step.model,
+				prompt,
+				apiKey,
+				mode: step.mode,
+				timeoutMs: step.timeoutMs,
+			});
+
+			if (res.text) {
+				rawContent = res.text;
+				break;
+			}
+			lastErrorText = res.errorText || "Unknown Gemini error";
+			if (!isRetryableGeminiError(lastErrorText)) break;
+		}
+
+		if (!rawContent) {
+			return c.json(
+				{ success: false, configured: true, error: `Gemini API error: ${lastErrorText}` },
+				502,
+			);
+		}
+
+		let parsed: any;
+		try {
+			const clean = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+			parsed = JSON.parse(clean);
+		} catch {
+			return c.json(
+				{ success: false, configured: true, error: "Model returned non-JSON synergy output." },
+				502,
+			);
+		}
+
+		return c.json({
+			success: true,
+			configured: true,
+			source: "gemini",
+			analysis: parsed,
+		});
+	} catch (e: any) {
+		return c.json(
+			{ success: false, configured: true, error: e?.message || "Internal error finding synergies" },
 			500,
 		);
 	}

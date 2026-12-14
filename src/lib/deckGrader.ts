@@ -9,7 +9,11 @@ import {
   normalizeCardId,
   parseMetaDeck,
 } from "./decks";
-import { ETERNAL_BAN_LIST, PREMIER_BAN_LIST } from "../react-app/lib/consts";
+import {
+  ETERNAL_BAN_LIST,
+  PREMIER_BAN_LIST,
+  SET_CONFIG,
+} from "../react-app/lib/consts";
 
 export interface DeckMetaInfo {
   name: string;
@@ -54,6 +58,8 @@ export interface DeckAnalysis {
   sets: Set<string>;
   validForPremier: boolean;
   validForEternal: boolean;
+  premierIssues: string[];
+  eternalIssues: string[];
 }
 
 export interface SideboardMatchupPlan {
@@ -315,13 +321,34 @@ export function getMinimumDeckSize(
   return 50;
 }
 
+/** Determine maximum allowed copies for a card from its text (defaults to 3). */
+export function getMaxCopiesForCard(
+  card?: Card | RawCard | null,
+  cardCache: CardCache = {}
+): number {
+  let text = String(card?.text ?? "");
+  if (!text && (card?.id || card?.name)) {
+    text = String(
+      findCardData(String(card.id || card.name), cardCache)?.text ?? ""
+    );
+  }
+
+  const match = text.match(/a deck can have up to (\d+) copies of this card/i);
+  if (match) {
+    return parseInt(match[1], 10);
+  }
+  return 3;
+}
+
 /** Analyze a deck's curve, arena split, format legality, and overall competitive score. */
 export function analyzeDeck(
   main: DeckCard[],
   allAspects: string[],
   cardCache: CardCache,
   metaTargetData: Record<string, MetaTargetBucket>,
-  base?: Card | RawCard | null
+  base?: Card | RawCard | null,
+  side: DeckCard[] = [],
+  leader?: Card | RawCard | null
 ): DeckAnalysis {
   const c: Record<string, number> = {
     "1": 0,
@@ -342,26 +369,106 @@ export function analyzeDeck(
   let outOfAspect = 0;
   const traitCounts: Record<string, number> = {};
   const parsedCards: DeckCard[] = [];
-  let validForPremier = true;
-  let validForEternal = true;
+  const premierIssuesSet = new Set<string>();
+  const eternalIssuesSet = new Set<string>();
 
   const now = new Date();
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
-  const todayStr = `${year}_${month}_${day}`;
+  const todayStr = `${year}-${month}-${day}`;
 
   const allAspectsSet = new Set(allAspects);
+  const copyCounts = new Map<
+    string,
+    { count: number; name: string; maxCopies: number }
+  >();
+
+  const checkCardLegality = (
+    rawId: string,
+    cardName: string,
+    cardSet: string
+  ) => {
+    const premierBan =
+      PREMIER_BAN_LIST[rawId] || PREMIER_BAN_LIST[cardName];
+    if (
+      premierBan &&
+      premierBan.ban_date <= todayStr &&
+      (!premierBan.unban_date || premierBan.unban_date > todayStr)
+    ) {
+      premierIssuesSet.add(
+        `Banned/Suspended in Premier: ${premierBan.card_name || cardName}`
+      );
+    }
+
+    const eternalBan =
+      ETERNAL_BAN_LIST[rawId] || ETERNAL_BAN_LIST[cardName];
+    if (
+      eternalBan &&
+      eternalBan.ban_date <= todayStr &&
+      (!eternalBan.unban_date || eternalBan.unban_date > todayStr)
+    ) {
+      eternalIssuesSet.add(
+        `Banned/Suspended in Eternal: ${eternalBan.card_name || cardName}`
+      );
+    }
+
+    const setKey = cardSet.trim().toUpperCase();
+    const setCfg = setKey ? SET_CONFIG[setKey] : undefined;
+    if (setCfg) {
+      if (setCfg.dateRotatedOut && setCfg.dateRotatedOut <= todayStr) {
+        premierIssuesSet.add(
+          `Rotated out of Premier: ${setCfg.label} (${setKey})`
+        );
+      }
+      if (setCfg.dateLegal && setCfg.dateLegal > todayStr) {
+        premierIssuesSet.add(
+          `Not yet legal in Premier: ${setCfg.label} (${setKey})`
+        );
+        eternalIssuesSet.add(
+          `Not yet legal in Eternal: ${setCfg.label} (${setKey})`
+        );
+      }
+    }
+  };
+
+  if (leader && (leader.id || leader.name)) {
+    const leaderId = normalizeCardId(leader.id);
+    const leaderCached = findCardData(leaderId || leader.name, cardCache);
+    checkCardLegality(
+      leaderId,
+      leader.name || leaderCached?.name || leaderId,
+      leader.set || leaderCached?.set || ""
+    );
+  }
+
+  if (base && (base.id || base.name)) {
+    const baseId = normalizeCardId(base.id);
+    const baseCached = findCardData(baseId || base.name, cardCache);
+    checkCardLegality(
+      baseId,
+      base.name || baseCached?.name || baseId,
+      base.set || baseCached?.set || ""
+    );
+  }
 
   for (const item of main) {
     const qty = item.count || item.quantity || 1;
     const cardId = normalizeCardId(item.id);
     const cached = findCardData(cardId || item.name, cardCache);
-
-    if (qty > 3) {
-      validForEternal = false;
-      validForPremier = false;
-    }
+    const cardName = item.name || cached?.name || cardId || "Unknown Card";
+    const cardSet = item.set || cached?.set || "";
+    const maxCopies = getMaxCopiesForCard(
+      item.text ? item : cached || item,
+      cardCache
+    );
+    const copyKey = cardId || cardName.toUpperCase();
+    const prev = copyCounts.get(copyKey);
+    copyCounts.set(copyKey, {
+      count: (prev?.count ?? 0) + qty,
+      name: cardName,
+      maxCopies: Math.max(prev?.maxCopies ?? 0, maxCopies),
+    });
 
     const rawCost = item.cost ?? cached?.cost ?? 2;
     const cost =
@@ -401,7 +508,6 @@ export function analyzeDeck(
       traitCounts[t] = (traitCounts[t] || 0) + qty;
     });
 
-    const cardSet = item.set || cached?.set || "";
     if (cardSet) {
       sets.add(cardSet);
     }
@@ -416,27 +522,12 @@ export function analyzeDeck(
       outOfAspect += qty;
     }
 
-    if (validForEternal) {
-      const bannedCard = ETERNAL_BAN_LIST[cardId] || ETERNAL_BAN_LIST[item.name];
-      if (bannedCard && bannedCard.ban_date < todayStr) {
-        if (!bannedCard.unban_date || bannedCard.unban_date > todayStr) {
-          validForEternal = false;
-        }
-      }
-    }
-    if (validForPremier) {
-      const bannedCard = PREMIER_BAN_LIST[cardId] || PREMIER_BAN_LIST[item.name];
-      if (bannedCard && bannedCard.ban_date < todayStr) {
-        if (!bannedCard.unban_date || bannedCard.unban_date > todayStr) {
-          validForPremier = false;
-        }
-      }
-    }
+    checkCardLegality(cardId, cardName, cardSet);
 
     parsedCards.push({
       ...item,
       id: cardId,
-      name: item.name || cached?.name || cardId || "Unknown Card",
+      name: cardName,
       count: qty,
       quantity: qty,
       cost: safeCost,
@@ -449,6 +540,37 @@ export function analyzeDeck(
       aspects,
       unique: Boolean(item.unique ?? cached?.unique ?? false),
     });
+  }
+
+  for (const item of side) {
+    const qty = item.count || item.quantity || 1;
+    const cardId = normalizeCardId(item.id);
+    const cached = findCardData(cardId || item.name, cardCache);
+    const cardName = item.name || cached?.name || cardId || "Unknown Card";
+    const cardSet = item.set || cached?.set || "";
+    const maxCopies = getMaxCopiesForCard(
+      item.text ? item : cached || item,
+      cardCache
+    );
+    const copyKey = cardId || cardName.toUpperCase();
+    const prev = copyCounts.get(copyKey);
+    copyCounts.set(copyKey, {
+      count: (prev?.count ?? 0) + qty,
+      name: cardName,
+      maxCopies: Math.max(prev?.maxCopies ?? 0, maxCopies),
+    });
+    if (cardSet) {
+      sets.add(cardSet);
+    }
+    checkCardLegality(cardId, cardName, cardSet);
+  }
+
+  for (const entry of copyCounts.values()) {
+    if (entry.count > entry.maxCopies) {
+      const msg = `${entry.name} has ${entry.count} copies (max ${entry.maxCopies})`;
+      premierIssuesSet.add(msg);
+      eternalIssuesSet.add(msg);
+    }
   }
 
   const avgUnitCost = unitCount > 0 ? costSum / unitCount : 0;
@@ -481,11 +603,10 @@ export function analyzeDeck(
 
   if (countTotal < minDeckSize) {
     score -= (minDeckSize - countTotal) * 2;
-    validForEternal = false;
-    validForPremier = false;
-    warnings.push(
-      `Deck contains only ${countTotal} cards (Minimum is ${minDeckSize}).`
-    );
+    const minMsg = `Deck contains only ${countTotal} cards (Minimum is ${minDeckSize}).`;
+    premierIssuesSet.add(minMsg);
+    eternalIssuesSet.add(minMsg);
+    warnings.push(minMsg);
   } else if (countTotal > minDeckSize + 4) {
     score -= (countTotal - minDeckSize) * 1.5;
     warnings.push(
@@ -543,6 +664,9 @@ export function analyzeDeck(
   else if (score >= 60) grade = "C";
   else grade = "F";
 
+  const premierIssues = [...premierIssuesSet];
+  const eternalIssues = [...eternalIssuesSet];
+
   return {
     curve: c,
     targetCurve,
@@ -567,8 +691,10 @@ export function analyzeDeck(
     traitCounts,
     outOfAspect,
     sets,
-    validForPremier,
-    validForEternal,
+    validForPremier: premierIssues.length === 0,
+    validForEternal: eternalIssues.length === 0,
+    premierIssues,
+    eternalIssues,
   };
 }
 
