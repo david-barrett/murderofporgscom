@@ -156,6 +156,9 @@ export default function DeckGrader() {
     setSelectedPreset(key);
     setSelectedMetaDeck(preset);
     setImportError('');
+    setAiAnalysis(null);
+    setAiSource(null);
+    setAiError(null);
   };
 
   /** Import a deck from SWUDB by URL or alphanumeric deck ID */
@@ -183,6 +186,9 @@ export default function DeckGrader() {
       setSelectedPreset('');
       setSelectedMetaDeck({ ...data, _source: 'swudb' });
       setImportUrl('');
+      setAiAnalysis(null);
+      setAiSource(null);
+      setAiError(null);
     } catch (err: any) {
       setImportError(err.message || 'Import failed');
     } finally {

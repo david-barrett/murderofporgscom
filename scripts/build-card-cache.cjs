@@ -2,17 +2,39 @@
 const fs = require('fs');
 const path = require('path');
 
+const PREVIEW_SETS = ['sky'];
+
+async function fetchCards(url) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} from ${url}`);
+  }
+  const json = await response.json();
+  return Array.isArray(json) ? json : (json.data || json.cards || []);
+}
+
 async function buildCache() {
   console.log("Fetching full card database from SWUDB API...");
   try {
-    const response = await fetch('https://api.swu-db.com/cards/search?q=*');
-    const json = await response.json();
+    const cardsArray = await fetchCards('https://api.swu-db.com/cards/search?q=*');
+
+    for (const setCode of PREVIEW_SETS) {
+      const previewUrl = `https://api.swu-db.com/cards/search?q=set:${setCode}&format=json&order=setnumber`;
+      // const previewUrl = `https://api.swu-db.com/cards/search?q=${encodeURIComponent(`set:${setCode}`)}&sortorder=preview&sortdir=desc`;
     
-    // SWUDB API returns data wrapped in a "data" property array
-    const cardsArray = Array.isArray(json) ? json : (json.data || json.cards || []);
-    
+      // const previewUrl = `https://api.swu-db.com/cards/${setCode}`;
+      console.log(previewUrl)  
+      try {
+        const previewCards = await fetchCards(previewUrl);
+        console.log(`Fetched ${previewCards.length} preview cards for set ${setCode}`);
+        cardsArray.push(...previewCards);
+      } catch (previewErr) {
+        console.warn(`Warning: Failed to fetch preview set ${setCode}:`, previewErr.message);
+      }
+    }
+
     if (cardsArray.length === 0) {
-      console.warn("Warning: No cards found or unexpected API response structure:", JSON.stringify(json).slice(0, 200));
+      console.warn("Warning: No cards found from SWUDB API.");
       return;
     }
 
@@ -21,7 +43,7 @@ async function buildCache() {
       // Handle potential casing differences from the API (e.g. Set vs set, Number vs number)
       const set = card.set || card.Set;
       const number = card.number || card.Number || card.setNumber;
-      
+
       if (!set || !number) return; // Skip if identifiers are missing
 
       const key = `${set}_${number}`.toUpperCase();

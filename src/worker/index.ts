@@ -300,6 +300,64 @@ function isRetryableGeminiError(errText: string): boolean {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+async function runGeminiPromptWithFallback(params: {
+	c: any;
+	apiKey: string;
+	namePrefix: string;
+	prompt: string;
+	forceInteractions?: boolean;
+	maxTotalMs?: number;
+}): Promise<{ text: string; errorText: string }> {
+	const {
+		c,
+		apiKey,
+		namePrefix,
+		prompt,
+		forceInteractions = false,
+		maxTotalMs = 25000,
+	} = params;
+
+	const traceId = generateHexId(16);
+	const candidateModels = getCandidateModels(c.env, forceInteractions);
+	const startedAt = Date.now();
+	let text = "";
+	let errorText = "";
+
+	for (let i = 0; i < candidateModels.length; i++) {
+		if (Date.now() - startedAt >= maxTotalMs) {
+			errorText = errorText || "Exceeded total Gemini time budget";
+			break;
+		}
+		if (i > 0) {
+			await sleep(350 + Math.floor(Math.random() * 250));
+		}
+
+		const step = candidateModels[i];
+		const res = await callGeminiWithTrace({
+			c,
+			traceId,
+			name: `${namePrefix}-${step.model}`,
+			model: step.model,
+			prompt,
+			apiKey,
+			mode: step.mode,
+			timeoutMs: step.timeoutMs,
+		});
+
+		if (res.text) {
+			text = res.text;
+			break;
+		}
+
+		errorText = res.errorText || "Unknown Gemini error";
+		if (!isRetryableGeminiError(errorText)) {
+			break;
+		}
+	}
+
+	return { text, errorText };
+}
+
 // ── AI Coach Endpoint ───────────────────────────────────────────────
 app.post("/api/coach", async (c) => {
 	const apiKey = c.env.GEMINI_API_KEY;
@@ -409,57 +467,16 @@ Deck to Analyse:
 - Full Deck JSON (with card text):
 ${sanitizedDeck ? JSON.stringify(sanitizedDeck) : "N/A"}
 `;
-		const traceId = generateHexId(16);
-		let rawContent = "";
-		let lastErrorText = "";
-
 		const forceInteractions =
 			c.req.query("interactions") === "1" || body.testInteractions === true;
-		const candidateModels = getCandidateModels(c.env, forceInteractions);
-
-		const MAX_TOTAL_MS = 25000;
-		const startedAt = Date.now();
-
-		for (let i = 0; i < candidateModels.length; i++) {
-			if (i > 0) {
-				if (Date.now() - startedAt >= MAX_TOTAL_MS) {
-					lastErrorText = lastErrorText || "Exceeded total coaching time budget";
-					break;
-				}
-				await sleep(350 + Math.floor(Math.random() * 250));
-			}
-
-			if (Date.now() - startedAt >= MAX_TOTAL_MS) {
-				lastErrorText = lastErrorText || "Exceeded total coaching time budget";
-				break;
-			}
-
-			const step = candidateModels[i];
-			if (i > 0) {
-				await sleep(350 + Math.floor(Math.random() * 250));
-			}
-
-			const res = await callGeminiWithTrace({
+		const { text: rawContent, errorText: lastErrorText } =
+			await runGeminiPromptWithFallback({
 				c,
-				traceId,
-				name: `coach-${step.model}`,
-				model: step.model,
-				prompt,
 				apiKey,
-				mode: step.mode,
-				timeoutMs: step.timeoutMs,
+				namePrefix: "coach",
+				prompt,
+				forceInteractions,
 			});
-
-			if (res.text) {
-				rawContent = res.text;
-				break;
-			}
-
-			lastErrorText = res.errorText || "Unknown Gemini error";
-			if (!isRetryableGeminiError(lastErrorText)) {
-				break;
-			}
-		}
 
 		if (!rawContent) {
 			return c.json(
@@ -514,6 +531,9 @@ app.post("/api/synergy", async (c) => {
 		const body = await c.req.json<{
 			leaderId: string;
 			baseAspect?: string;
+			allowSplash?: boolean;
+			baseTrait?: string;
+			useForce?: boolean;
 			format?: SynergyFormat;
 			selectedSet?: string;
 		}>();
@@ -531,6 +551,9 @@ app.post("/api/synergy", async (c) => {
 		const format: SynergyFormat = body.format || "premier";
 		const baseAspect = body.baseAspect || "Any";
 		const selectedSet = body.selectedSet || leaderRaw.set || "";
+		const allowSplash = Boolean(body.allowSplash);
+		const baseTrait = body.baseTrait?.trim() || "";
+		const useForce = Boolean(body.useForce);
 
 		const candidates = filterLegalSynergyPool({
 			cardCache: cacheMap,
@@ -542,15 +565,16 @@ app.post("/api/synergy", async (c) => {
 				traits: leaderRaw.traits,
 			},
 			baseAspect,
+			baseOptions: { allowSplash, baseTrait, useForce },
 			format,
-			selectedSet,
-			maxCandidates: 180,
+			selectedSet: format === "single_set" ? selectedSet : undefined,
+			maxCandidates: 450,
 		});
 
 		const compactPool = candidates
 			.map(
 				(card) =>
-					`${card.id} | ${card.name} | ${card.type} | ${card.cost}c | ${card.arena} | [${card.aspects.join(", ")}] | Traits: ${card.traits.join(", ") || "None"} | ${card.text || ""}`
+					`${card.id} | ${card.name} | ${card.type} | ${card.cost}c${card.isSplash ? " [SPLASH +2c]" : ""} | ${card.arena} | [${card.aspects.join(", ")}] | Traits: ${card.traits.join(", ") || "None"} | ${card.text || ""}`
 			)
 			.join("\n");
 
@@ -559,7 +583,9 @@ app.post("/api/synergy", async (c) => {
 				? `Single Set (${selectedSet}) — Prerelease / Draft prep`
 				: format === "premier"
 					? "Premier (only rotated-in, non-banned cards)"
-					: "Eternal (all non-banned cards)";
+					: format === "next_premier"
+						? "Next Set Premier (upcoming/post-rotation Premier sets, excluding sets 4-6)"
+						: "Eternal (all non-banned cards)";
 
 		const prompt = `You are an elite Star Wars: Unlimited TCG deckbuilder.
 Find the strongest, highest-synergy cards for this Leader + Base Color within the allowed card pool.
@@ -573,6 +599,10 @@ Leader:
 - Deployed Unit Ability (back_text): ${leaderRaw.back_text || "None"}
 
 Base Color / Aspect Filter: ${baseAspect}
+Base Options:
+- Out-of-Aspect Splash (+2 cost): ${allowSplash ? "Enabled (consider high-impact [SPLASH +2c] cards worth paying 2 extra resources)" : "Disabled (in-aspect only)"}
+- Base Trait Synergy: ${baseTrait || "None"}
+- Force Base (grants the Force): ${useForce ? "Yes — prioritize cards that use or care about the Force" : "No"}
 Format / Card Pool Scope: ${scopeDescription}
 
 Return ONLY a single valid JSON object (no markdown, no backticks) with this exact structure:
@@ -603,41 +633,14 @@ Legal Candidate Pool (${candidates.length} cards):
 ${compactPool}
 `;
 
-		const traceId = generateHexId(16);
-		let rawContent = "";
-		let lastErrorText = "";
-
-		const candidateModels: Array<{
-			model: string;
-			mode: "interactions" | "generateContent";
-			timeoutMs: number;
-		}> = [
-			{ model: "gemini-3.5-flash", mode: "generateContent", timeoutMs: 12000 },
-			{ model: "gemini-3.1-flash-lite", mode: "generateContent", timeoutMs: 9000 },
-		];
-
-		for (let i = 0; i < candidateModels.length; i++) {
-			const step = candidateModels[i];
-			if (i > 0) await sleep(300);
-
-			const res = await callGeminiWithTrace({
+		const { text: rawContent, errorText: lastErrorText } =
+			await runGeminiPromptWithFallback({
 				c,
-				traceId,
-				name: `synergy-${step.model}`,
-				model: step.model,
-				prompt,
 				apiKey,
-				mode: step.mode,
-				timeoutMs: step.timeoutMs,
+				namePrefix: "synergy",
+				prompt,
+				forceInteractions: c.req.query("interactions") === "1",
 			});
-
-			if (res.text) {
-				rawContent = res.text;
-				break;
-			}
-			lastErrorText = res.errorText || "Unknown Gemini error";
-			if (!isRetryableGeminiError(lastErrorText)) break;
-		}
 
 		if (!rawContent) {
 			return c.json(

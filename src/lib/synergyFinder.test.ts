@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type CardCache } from "./decks";
 import {
   buildHeuristicSynergies,
+  buildSynergyDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
   getLeadersFromCache,
@@ -128,6 +129,91 @@ describe("filterLegalSynergyPool", () => {
     expect(ids).not.toContain("ASH_018");
   });
 
+  it("excludes Twin Suns (TS/TS26) cards and leaders from all pools", () => {
+    const cacheWithTs: CardCache = {
+      ...sampleCache,
+      TS26_001: {
+        name: "Twin Suns Leader",
+        type: "Leader",
+        set: "TS26",
+        number: "001",
+        aspects: ["Cunning"],
+      },
+      TS26_010: {
+        name: "Twin Suns Unit",
+        type: "Unit",
+        cost: 2,
+        set: "TS26",
+        number: "010",
+        aspects: ["Cunning"],
+      },
+    };
+
+    const leaders = getLeadersFromCache(cacheWithTs);
+    expect(leaders.map((l) => l.id)).toEqual(["LAW_001"]);
+
+    const eternalPool = filterLegalSynergyPool({
+      cardCache: cacheWithTs,
+      leader: leaders[0],
+      baseAspect: "Any",
+      format: "eternal",
+    });
+    expect(eternalPool.map((c) => c.id)).not.toContain("TS26_010");
+  });
+
+  it("excludes banned cards by ID or name+subtitle and supports next_premier rotation", () => {
+    const cacheWithBannedAndSets: CardCache = {
+      ...sampleCache,
+      REPRINT_CAD: {
+        name: "Cad Bane",
+        subtitle: "Still Faster than You",
+        type: "Unit",
+        cost: 4,
+        set: "LAW",
+        number: "099",
+        aspects: ["Cunning"],
+      },
+      JTL_050: {
+        name: "Set 4 Ship",
+        type: "Unit",
+        cost: 3,
+        set: "JTL",
+        number: "050",
+        aspects: ["Cunning"],
+      },
+      SKY_010: {
+        name: "Skywalker Legacy Unit",
+        type: "Unit",
+        cost: 2,
+        set: "SKY",
+        number: "010",
+        aspects: ["Cunning"],
+      },
+    };
+
+    const warrior = getLeadersFromCache(cacheWithBannedAndSets)[0];
+    const premierIds = filterLegalSynergyPool({
+      cardCache: cacheWithBannedAndSets,
+      leader: warrior,
+      baseAspect: "Cunning",
+      format: "premier",
+    }).map((c) => c.id);
+
+    expect(premierIds).not.toContain("REPRINT_CAD");
+    expect(premierIds).toContain("JTL_050");
+
+    const nextPremierIds = filterLegalSynergyPool({
+      cardCache: cacheWithBannedAndSets,
+      leader: warrior,
+      baseAspect: "Cunning",
+      format: "next_premier",
+    }).map((c) => c.id);
+
+    expect(nextPremierIds).not.toContain("JTL_050");
+    expect(nextPremierIds).toContain("LAW_050");
+    expect(nextPremierIds).toContain("SKY_010");
+  });
+
   it("includes rotated sets and Premier-only bans in eternal mode", () => {
     const pool = filterLegalSynergyPool({
       cardCache: sampleCache,
@@ -162,5 +248,107 @@ describe("buildHeuristicSynergies", () => {
 
     expect(res.strategy).toContain("The Warrior");
     expect(res.recommendedCards.map((r) => r.id)).toContain("LAW_050");
+  });
+});
+
+describe("baseOptions & buildSynergyDeck", () => {
+  const warrior = getLeadersFromCache(sampleCache)[0];
+
+  it("includes single-aspect +2 splash cards when allowSplash is enabled and scores trait/force matches", () => {
+    const cacheWithOptions: CardCache = {
+      ...sampleCache,
+      LAW_070: {
+        name: "Force Strike",
+        type: "Event",
+        cost: 2,
+        set: "LAW",
+        number: "070",
+        aspects: ["Cunning"],
+        traits: ["FORCE"],
+        text: "Use the Force to deal 3 damage.",
+      },
+    };
+
+    const withSplash = filterLegalSynergyPool({
+      cardCache: cacheWithOptions,
+      leader: warrior,
+      baseAspect: "Cunning",
+      baseOptions: { allowSplash: true, baseTrait: "VEHICLE", useForce: true },
+      format: "premier",
+    });
+
+    const tank = withSplash.find((c) => c.id === "LAW_060");
+    expect(tank).toBeDefined();
+    expect(tank?.isSplash).toBe(true);
+    expect(tank?.aspectPenalty).toBe(2);
+    expect(tank?.relevanceScore).toBeGreaterThanOrEqual(6);
+
+    const forceCard = withSplash.find((c) => c.id === "LAW_070");
+    expect(forceCard).toBeDefined();
+    expect(forceCard?.relevanceScore).toBeGreaterThanOrEqual(12);
+  });
+
+  it("builds a 50-card deck prioritizing synergy picks and balancing unit/event/upgrade ratios", () => {
+    const richCache: CardCache = {
+      LAW_001: sampleCache.LAW_001,
+    };
+    for (let i = 1; i <= 15; i++) {
+      richCache[`LAW_${100 + i}`] = {
+        name: `Unit ${i}`,
+        type: "Unit",
+        cost: (i % 5) + 1,
+        arena: "Ground",
+        set: "LAW",
+        number: String(100 + i),
+        aspects: ["Cunning"],
+        text: i <= 3 ? "Ambush." : "Grit.",
+      };
+    }
+    for (let i = 1; i <= 4; i++) {
+      richCache[`LAW_${200 + i}`] = {
+        name: `Event ${i}`,
+        type: "Event",
+        cost: 2,
+        set: "LAW",
+        number: String(200 + i),
+        aspects: ["Cunning"],
+        text: "Deal 2 damage.",
+      };
+    }
+    for (let i = 1; i <= 2; i++) {
+      richCache[`LAW_${300 + i}`] = {
+        name: `Upgrade ${i}`,
+        type: "Upgrade",
+        cost: 2,
+        set: "LAW",
+        number: String(300 + i),
+        aspects: ["Cunning"],
+        text: "Attached unit gets +2/+2.",
+      };
+    }
+
+    const pool = filterLegalSynergyPool({
+      cardCache: richCache,
+      leader: warrior,
+      baseAspect: "Cunning",
+      format: "premier",
+    });
+
+    const deck = buildSynergyDeck({
+      recommendedCards: [
+        { id: "LAW_101", name: "Unit 1", role: "Core Synergy", reason: "Ambush" },
+      ],
+      legalPool: pool,
+    });
+
+    expect(deck.totalCards).toBe(50);
+    expect(deck.sideboardCount).toBeLessThanOrEqual(10);
+    expect(deck.sideboardCount).toBeGreaterThan(0);
+    expect(deck.unitCount).toBeGreaterThanOrEqual(30);
+    expect(deck.eventCount).toBeGreaterThan(0);
+    expect(deck.upgradeCount).toBeGreaterThan(0);
+    expect(deck.cards.find((c) => c.id === "LAW_101")?.isSynergyPick).toBe(true);
+    expect(deck.exportText).toContain("Unit 1 (LAW_101)");
+    expect(deck.exportText).toContain("Sideboard");
   });
 });

@@ -108,6 +108,13 @@ export const SET_CONFIG: Record<string, { label: string; dateLegal: string, date
     "dateRotatedOut": "",
     "badge": "bg-yellow-950/70 text-yellow-300 border-yellow-800/80 shadow-yellow-950/40",
     "dot": "bg-yellow-500"
+  },
+  "SKY": {
+    "label": "Skywalker Legacy",
+    "dateLegal": "2027-03-12",
+    "dateRotatedOut": "",
+    "badge": "bg-blue-950/70 text-blue-300 border-blue-800/80 shadow-blue-950/40",
+    "dot": "bg-blue-500"
   }
 };
 

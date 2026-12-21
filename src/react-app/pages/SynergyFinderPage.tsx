@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   Compass,
+  Copy,
   Cpu,
   Crown,
+  Hammer,
   Layers,
   RotateCw,
   Search,
@@ -17,13 +20,16 @@ import {
 import { ASPECT_CONFIG } from "../lib/consts";
 import { type CardCache, getCardImageUrl } from "../../lib/decks";
 import {
+  type BuiltDeckResult,
   type SynergyAnalysisResult,
   type SynergyFormat,
   buildHeuristicSynergies,
+  buildSynergyDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
   getAvailableSets,
   getLeadersFromCache,
+  hasNextPremierPool,
 } from "../../lib/synergyFinder";
 import { findCardData } from "../../lib/deckGrader";
 import cardCache from "../../data/card-cache.json";
@@ -32,7 +38,7 @@ const CACHE = (cardCache || {}) as CardCache;
 
 const BASE_COLORS = ["Any", "Aggression", "Command", "Cunning", "Vigilance"] as const;
 
-const FORMAT_OPTIONS: Array<{
+const BASE_FORMAT_OPTIONS: Array<{
   id: SynergyFormat;
   label: string;
   description: string;
@@ -40,13 +46,18 @@ const FORMAT_OPTIONS: Array<{
   {
     id: "single_set",
     label: "Single Set",
-    description: "Prerelease / Draft pool",
+    description: "Prerelease / Draft",
   },
   {
     id: "premier",
     label: "Premier",
-    description: "Rotated-in & non-banned",
+    description: "Current legal sets",
   },
+  // {
+  //   id: "next_premier",
+  //   label: "Next Premier",
+  //   description: "Post-rotation (no 4/5/6)",
+  // },
   {
     id: "eternal",
     label: "Eternal",
@@ -57,12 +68,23 @@ const FORMAT_OPTIONS: Array<{
 export default function SynergyFinderPage() {
   const leaders = useMemo(() => getLeadersFromCache(CACHE), []);
   const sets = useMemo(() => getAvailableSets(CACHE), []);
+  const showNextPremier = useMemo(() => hasNextPremierPool(CACHE), []);
+  const formatOptions = useMemo(
+    () =>
+      showNextPremier
+        ? BASE_FORMAT_OPTIONS
+        : BASE_FORMAT_OPTIONS.filter((o) => o.id !== "next_premier"),
+    [showNextPremier]
+  );
 
   const [leaderSearch, setLeaderSearch] = useState("");
   const [selectedLeaderId, setSelectedLeaderId] = useState<string>(
     () => leaders[0]?.id ?? ""
   );
   const [baseAspect, setBaseAspect] = useState<string>("Any");
+  const [allowSplash, setAllowSplash] = useState(false);
+  const [useForce, setUseForce] = useState(false);
+  const [baseTrait, setBaseTrait] = useState("");
   const [format, setFormat] = useState<SynergyFormat>("premier");
   const [selectedSet, setSelectedSet] = useState<string>(
     () => sets[sets.length - 1]?.code ?? "HMW"
@@ -72,7 +94,17 @@ export default function SynergyFinderPage() {
   const [source, setSource] = useState<"gemini" | "heuristic" | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<SynergyAnalysisResult | null>(null);
+  const [builtDeck, setBuiltDeck] = useState<BuiltDeckResult | null>(null);
+  const [copiedDeck, setCopiedDeck] = useState(false);
   const [previewCard, setPreviewCard] = useState<CardPreviewState | null>(null);
+
+  const clearResults = () => {
+    setResult(null);
+    setSource(null);
+    setErrorMsg(null);
+    setBuiltDeck(null);
+    setCopiedDeck(false);
+  };
 
   const formatFilteredLeaders = useMemo(
     () => filterLeadersByFormat(leaders, format, selectedSet),
@@ -92,11 +124,11 @@ export default function SynergyFinderPage() {
 
   const selectedLeader = useMemo(
     () =>
-      formatFilteredLeaders.find((l) => l.id === selectedLeaderId) ??
+      filteredLeaders.find((l) => l.id === selectedLeaderId) ??
       filteredLeaders[0] ??
       formatFilteredLeaders[0] ??
       null,
-    [formatFilteredLeaders, filteredLeaders, selectedLeaderId]
+    [filteredLeaders, formatFilteredLeaders, selectedLeaderId]
   );
 
   const legalPool = useMemo(() => {
@@ -105,16 +137,18 @@ export default function SynergyFinderPage() {
       cardCache: CACHE,
       leader: selectedLeader,
       baseAspect,
+      baseOptions: { allowSplash, baseTrait, useForce },
       format,
       selectedSet,
-      maxCandidates: 180,
     });
-  }, [selectedLeader, baseAspect, format, selectedSet]);
+  }, [selectedLeader, baseAspect, allowSplash, baseTrait, useForce, format, selectedSet]);
 
   const handleFindSynergies = async () => {
     if (!selectedLeader) return;
     setIsLoading(true);
     setErrorMsg(null);
+    setBuiltDeck(null);
+    setCopiedDeck(false);
 
     try {
       const res = await fetch("/api/synergy", {
@@ -124,6 +158,9 @@ export default function SynergyFinderPage() {
         body: JSON.stringify({
           leaderId: selectedLeader.id,
           baseAspect,
+          allowSplash,
+          baseTrait: baseTrait.trim() || undefined,
+          useForce,
           format,
           selectedSet: format === "single_set" ? selectedSet : undefined,
         }),
@@ -200,12 +237,15 @@ export default function SynergyFinderPage() {
               <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                 <Layers className="w-4 h-4 text-emerald-400" /> Format / Card Pool
               </label>
-              <div className="grid grid-cols-3 gap-2">
-                {FORMAT_OPTIONS.map((opt) => (
+              <div className={`grid gap-2 ${formatOptions.length === 4 ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-2" : "grid-cols-3"}`}>
+                {formatOptions.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setFormat(opt.id)}
+                    onClick={() => {
+                      setFormat(opt.id);
+                      clearResults();
+                    }}
                     className={`p-2 rounded-xl border text-left transition cursor-pointer ${
                       format === opt.id
                         ? "bg-cyan-950/70 border-cyan-500 text-cyan-300"
@@ -223,7 +263,10 @@ export default function SynergyFinderPage() {
               {format === "single_set" && (
                 <select
                   value={selectedSet}
-                  onChange={(e) => setSelectedSet(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedSet(e.target.value);
+                    clearResults();
+                  }}
                   className="w-full mt-2 bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
                 >
                   {sets.map((s) => (
@@ -250,14 +293,36 @@ export default function SynergyFinderPage() {
                 <input
                   type="text"
                   value={leaderSearch}
-                  onChange={(e) => setLeaderSearch(e.target.value)}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setLeaderSearch(q);
+                    const qLower = q.trim().toLowerCase();
+                    const nextFiltered = qLower
+                      ? formatFilteredLeaders.filter(
+                          (l) =>
+                            l.name.toLowerCase().includes(qLower) ||
+                            (l.subtitle ?? "").toLowerCase().includes(qLower) ||
+                            l.set.toLowerCase().includes(qLower)
+                        )
+                      : formatFilteredLeaders;
+                    if (
+                      nextFiltered.length > 0 &&
+                      !nextFiltered.some((l) => l.id === selectedLeaderId)
+                    ) {
+                      setSelectedLeaderId(nextFiltered[0].id);
+                    }
+                    clearResults();
+                  }}
                   placeholder="Filter leaders by name or set..."
                   className="w-full bg-slate-950/90 border border-slate-800 rounded-lg pl-8 pr-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
                 />
               </div>
               <select
                 value={selectedLeader?.id ?? ""}
-                onChange={(e) => setSelectedLeaderId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedLeaderId(e.target.value);
+                  clearResults();
+                }}
                 className="w-full bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-2.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
               >
                 {filteredLeaders.map((leader) => (
@@ -282,7 +347,10 @@ export default function SynergyFinderPage() {
                     <button
                       key={color}
                       type="button"
-                      onClick={() => setBaseAspect(color)}
+                      onClick={() => {
+                        setBaseAspect(color);
+                        clearResults();
+                      }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer inline-flex items-center gap-1.5 ${
                         active
                           ? "bg-cyan-600 text-slate-950 border-cyan-400 font-bold shadow-sm"
@@ -294,6 +362,62 @@ export default function SynergyFinderPage() {
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Base Options: Splash, Force, Trait */}
+              <div className="pt-2 space-y-2.5 border-t border-slate-800/70">
+                <div className="flex flex-wrap gap-3 text-xs">
+                  <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allowSplash}
+                      onChange={(e) => {
+                        setAllowSplash(e.target.checked);
+                        clearResults();
+                      }}
+                      className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-cyan-500/40"
+                    />
+                    <span>Allow +2 Splash</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={useForce}
+                      onChange={(e) => {
+                        setUseForce(e.target.checked);
+                        clearResults();
+                      }}
+                      className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-cyan-500/40"
+                    />
+                    <span>Force Base</span>
+                  </label>
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    value={baseTrait}
+                    list="swu-base-traits"
+                    onChange={(e) => {
+                      setBaseTrait(e.target.value);
+                      clearResults();
+                    }}
+                    placeholder="Optional Base Trait (e.g. Rebel, Droid, Force...)"
+                    className="w-full bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
+                  />
+                  <datalist id="swu-base-traits">
+                    <option value="REBEL" />
+                    <option value="IMPERIAL" />
+                    <option value="UNDERWORLD" />
+                    <option value="DROID" />
+                    <option value="FORCE" />
+                    <option value="JEDI" />
+                    <option value="SITH" />
+                    <option value="MANDALORIAN" />
+                    <option value="REPUBLIC" />
+                    <option value="SEPARATIST" />
+                    <option value="VEHICLE" />
+                  </datalist>
+                </div>
               </div>
             </div>
 
@@ -443,19 +567,36 @@ export default function SynergyFinderPage() {
 
         {result && (
           <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cyan-400" /> Recommended Synergy Package
-              </h3>
-              {source === "gemini" ? (
-                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-semibold">
-                  Powered by Gemini Edge LLM
-                </span>
-              ) : (
-                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-800 font-semibold">
-                  Heuristic Synergy Engine
-                </span>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-cyan-400" /> Recommended Synergy Package
+                </h3>
+                {source === "gemini" ? (
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-semibold">
+                    Powered by Gemini Edge LLM
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-800 font-semibold">
+                    Heuristic Synergy Engine
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setBuiltDeck(
+                    buildSynergyDeck({
+                      recommendedCards: result.recommendedCards,
+                      legalPool,
+                    })
+                  )
+                }
+                className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-md cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Hammer size={14} />
+                Build 50-Card Deck
+              </button>
             </div>
 
             <p className="text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950/80 border border-slate-800/80 rounded-xl p-4">
@@ -536,6 +677,117 @@ export default function SynergyFinderPage() {
                 );
               })}
             </div>
+          </section>
+        )}
+
+        {builtDeck && (
+          <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                  <Hammer className="w-4 h-4 text-emerald-400" /> Built Deck ({builtDeck.totalCards} cards)
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                    Units: <strong className="text-cyan-400">{builtDeck.unitCount}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                    Events: <strong className="text-amber-400">{builtDeck.eventCount}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                    Upgrades: <strong className="text-purple-400">{builtDeck.upgradeCount}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
+                    Curve:{" "}
+                    {Object.entries(builtDeck.curve)
+                      .map(([k, v]) => `${k}c:${v}`)
+                      .join(" · ")}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText(builtDeck.exportText);
+                  setCopiedDeck(true);
+                  setTimeout(() => setCopiedDeck(false), 2000);
+                }}
+                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-xl text-xs border border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
+              >
+                {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                {copiedDeck ? "Copied!" : "Copy Decklist"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {builtDeck.cards.map((card) => (
+                <div
+                  key={card.id}
+                  onClick={() =>
+                    card.imageUrl &&
+                    setPreviewCard({
+                      name: card.name,
+                      url: card.imageUrl,
+                      orientation: "vertical",
+                    })
+                  }
+                  className="bg-slate-950/90 border border-slate-800/90 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs hover:border-cyan-500/60 transition cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-cyan-400 shrink-0">
+                      {card.count}×
+                    </span>
+                    <span className="font-semibold text-slate-100 truncate">
+                      {card.name}
+                    </span>
+                    {card.isSynergyPick && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60 shrink-0">
+                        Synergy
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-400 shrink-0">
+                    {card.cost}c · {card.type}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {builtDeck.sideboard.length > 0 && (
+              <div className="pt-4 border-t border-slate-800/80 space-y-3">
+                <h4 className="text-xs font-bold text-purple-300 uppercase tracking-wider">
+                  Suggested Sideboard ({builtDeck.sideboardCount} cards)
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {builtDeck.sideboard.map((card) => (
+                    <div
+                      key={`sb-${card.id}`}
+                      onClick={() =>
+                        card.imageUrl &&
+                        setPreviewCard({
+                          name: card.name,
+                          url: card.imageUrl,
+                          orientation: "vertical",
+                        })
+                      }
+                      className="bg-slate-950/90 border border-purple-900/40 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs hover:border-purple-500/60 transition cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-bold text-purple-400 shrink-0">
+                          {card.count}×
+                        </span>
+                        <span className="font-semibold text-slate-100 truncate">
+                          {card.name}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {card.cost}c · {card.type}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
