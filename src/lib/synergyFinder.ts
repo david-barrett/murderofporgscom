@@ -64,6 +64,7 @@ export interface BuiltDeckCard {
   aspects: string[];
   imageUrl: string | null;
   isSynergyPick: boolean;
+  set: string;
 }
 
 export interface BuiltDeckResult {
@@ -773,6 +774,7 @@ export function buildSynergyDeck(params: {
         aspects: card.aspects,
         imageUrl: card.imageUrl,
         isSynergyPick,
+        set: card.set,
       });
     }
   };
@@ -854,6 +856,7 @@ export function buildSynergyDeck(params: {
           r.id.toUpperCase() === card.id.toUpperCase() ||
           r.name.toLowerCase() === card.name.toLowerCase()
       ),
+      set: card.set
     });
   }
 

@@ -1,0 +1,410 @@
+{
+  "LOF": {
+    "label": "Legends of the Force",
+    "releaseDate": "7/11/25",
+    "dateLegal": "2025-07-11",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 264
+  },
+  "HMWP": {
+    "label": "Homeworlds - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "HMW",
+    "numberCards": 40
+  },
+  "PSHD": {
+    "label": "Shadows of the Galaxy - Prerelease Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SHD",
+    "numberCards": 2
+  },
+  "SHDOP": {
+    "label": "Shadows of the Galaxy - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SHD",
+    "numberCards": 20
+  },
+  "SS1": {
+    "label": "Store Showdown - 1",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 5
+  },
+  "SOROPJ": {
+    "label": "Spark of Rebellion - OP Promo - Judge",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SOR",
+    "numberCards": 2
+  },
+  "PTWIJ": {
+    "label": "Twilight of the Republic - Prerelease Promos (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "TWI",
+    "numberCards": 2
+  },
+  "IC27": {
+    "label": "Icons 2027",
+    "releaseDate": "11/20/26",
+    "dateLegal": "2026-11-20",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 194
+  },
+  "P26": {
+    "label": "2026 Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 48
+  },
+  "J25": {
+    "label": "2025 Judge Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 19
+  },
+  "ESHD": {
+    "label": "Shadows of the Galaxy - Event Exclusive",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SHD",
+    "numberCards": 1
+  },
+  "TWISSJ": {
+    "label": "Store Showdown - 3 (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 1
+  },
+  "JTLOP": {
+    "label": "Jump to Lightspeed - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "JTL",
+    "numberCards": 40
+  },
+  "LOFOP": {
+    "label": "Legends of the Force - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "LOF",
+    "numberCards": 40
+  },
+  "PTWI": {
+    "label": "Twilight of the Republic - Prerelease Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "TWI",
+    "numberCards": 2
+  },
+  "PSORJ": {
+    "label": "Spark of Rebellion - Prerelease Judge Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SOR",
+    "numberCards": 2
+  },
+  "TWIOP": {
+    "label": "Twilight of the Republic - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "TWI",
+    "numberCards": 20
+  },
+  "SOR": {
+    "label": "Spark of Rebellion",
+    "releaseDate": "3/8/24",
+    "dateLegal": "2024-03-08",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 252
+  },
+  "P25": {
+    "label": "2025 Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 36
+  },
+  "SECOP": {
+    "label": "Secrets of Power - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SEC",
+    "numberCards": 40
+  },
+  "SHDPQJ": {
+    "label": "Shadows of the Galaxy - Planetary Qualifier (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 1
+  },
+  "LAW": {
+    "label": "A Lawless Time",
+    "releaseDate": "3/13/26",
+    "dateLegal": "2026-03-13",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 264
+  },
+  "SS2J": {
+    "label": "Store Showdown - 2 (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 1
+  },
+  "IBH": {
+    "label": "Intro Battle: Hoth",
+    "releaseDate": "10/3/25",
+    "dateLegal": "2025-10-03",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 104
+  },
+  "TWIPQ": {
+    "label": "Twilight of the Republic - Planetary Qualifier",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "TWI",
+    "numberCards": 6
+  },
+  "CST": {
+    "label": "Costco Exclusive",
+    "releaseDate": "9/15/26",
+    "dateLegal": "2026-09-15",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 3
+  },
+  "GG": {
+    "label": "Gamegenic",
+    "releaseDate": "4/4/25",
+    "dateLegal": "2025-04-04",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 6
+  },
+  "C25": {
+    "label": "2025 Conventions Exclusives",
+    "releaseDate": "7/25/25",
+    "dateLegal": "2025-07-25",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 6
+  },
+  "TWISS": {
+    "label": "Store Showdown - 3",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 5
+  },
+  "PSHDJ": {
+    "label": "Shadows of the Galaxy - Prerelease Promos (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SHD",
+    "numberCards": 2
+  },
+  "SHDPQ": {
+    "label": "Shadows of the Galaxy - Planetary Qualifier",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SHD",
+    "numberCards": 6
+  },
+  "TWIPQJ": {
+    "label": "Twilight of the Republic - Planetary Qualifier (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 1
+  },
+  "G25": {
+    "label": "2025 Gift Box",
+    "releaseDate": "12/5/25",
+    "dateLegal": "2025-12-05",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 3
+  },
+  "ASHOP": {
+    "label": "Ashes of the Empire - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "ASH",
+    "numberCards": 40
+  },
+  "C24": {
+    "label": "2024 Conventions Exclusives",
+    "releaseDate": "7/25/24",
+    "dateLegal": "2024-07-25",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 6
+  },
+  "C26": {
+    "label": "2026 Conventions Exclusives",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 6
+  },
+  "LAWP": {
+    "label": "A Lawless Time - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "LAW",
+    "numberCards": 40
+  },
+  "TWI": {
+    "label": "Twilight of the Republic",
+    "releaseDate": "11/8/24",
+    "dateLegal": "2024-11-08",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 257
+  },
+  "SS1J": {
+    "label": "Store Showdown - 1 (Judge)",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 1
+  },
+  "J24": {
+    "label": "2024 Judge Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 6
+  },
+  "SEC": {
+    "label": "Secrets of Power",
+    "releaseDate": "11/7/25",
+    "dateLegal": "2025-11-07",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 264
+  },
+  "SS2": {
+    "label": "Store Showdown - 2",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 5
+  },
+  "SHD": {
+    "label": "Shadows of the Galaxy",
+    "releaseDate": "7/12/24",
+    "dateLegal": "2024-07-12",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 262
+  },
+  "PSOR": {
+    "label": "Spark of Rebellion - Prerelease Promos",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SOR",
+    "numberCards": 2
+  },
+  "TS26": {
+    "label": "Twin Suns 2026",
+    "releaseDate": "5/8/26",
+    "dateLegal": "2026-05-08",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 84
+  },
+  "JTL": {
+    "label": "Jump To Lightspeed",
+    "releaseDate": "3/14/25",
+    "dateLegal": "2025-03-14",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 262
+  },
+  "MV26": {
+    "label": "The Mandalorian and Grogu Movie Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": null,
+    "numberCards": 2
+  },
+  "ASH": {
+    "label": "Ashes of the Empire",
+    "releaseDate": "7/17/26",
+    "dateLegal": "2026-07-17",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 264
+  },
+  "ESOR": {
+    "label": "Spark of Rebellion - Event Exclusives",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SOR",
+    "numberCards": 2
+  },
+  "SOROP": {
+    "label": "Spark of Rebellion - OP Promo",
+    "releaseDate": "",
+    "dateLegal": "",
+    "isBaseSet": false,
+    "parentSetId": "SOR",
+    "numberCards": 20
+  },
+  "HMW": {
+    "label": "Homeworlds",
+    "releaseDate": "10/9/26",
+    "dateLegal": "2026-10-09",
+    "isBaseSet": true,
+    "parentSetId": null,
+    "numberCards": 272
+  }
+}

@@ -672,7 +672,7 @@ export default function SynergyFinderPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {result.recommendedCards.map((rec, idx) => {
-                const cached = findCardData(rec.id || rec.name, CACHE);
+                const cached = findCardData(rec.id || rec.name, CACHE); 
                 const imgUrl = getCardImageUrl(cached, { id: rec.id });
                 return (
                   <div
@@ -803,7 +803,7 @@ export default function SynergyFinderPage() {
                     )}
                   </div>
                   <span className="text-[10px] text-slate-400 shrink-0">
-                    {card.cost}c · {card.type}
+                    {card.cost}c · {card.type} · {card.set} 
                   </span>
                 </div>
               ))}
