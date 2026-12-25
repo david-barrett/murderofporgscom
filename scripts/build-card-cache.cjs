@@ -2,28 +2,68 @@
 const fs = require('fs');
 const path = require('path');
 
-const PREVIEW_SETS = ['sky'];
+const PREVIEW_SETS = ['SKY'];
 
-async function fetchCards(url) {
+async function fetchJson(url) {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} from ${url}`);
   }
-  const json = await response.json();
+  return response.json();
+}
+
+async function fetchCards(url) {
+  const json = await fetchJson(url);
   return Array.isArray(json) ? json : (json.data || json.cards || []);
+}
+
+function parseReleaseDateToIso(rawDate) {
+  if (!rawDate || typeof rawDate !== 'string') return '';
+  const parts = rawDate.trim().split('/');
+  if (parts.length !== 3) return '';
+  const [month, day, year] = parts;
+  const fullYear = year.length === 2 ? `20${year}` : year;
+  return `${fullYear}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+}
+
+async function buildSetsCache(dir) {
+  try {
+    const setsArray = await fetchJson('https://api.swu-db.com/sets');
+    if (!Array.isArray(setsArray)) return;
+
+    const setsMap = {};
+    for (const s of setsArray) {
+      if (!s?.setId) continue;
+      const code = String(s.setId).toUpperCase();
+      setsMap[code] = {
+        label: s.fullName || code,
+        releaseDate: s.releaseDate || '',
+        dateLegal: parseReleaseDateToIso(s.releaseDate),
+        isBaseSet: Boolean(s.isBaseSet),
+        parentSetId: s.parentSetId ? String(s.parentSetId).toUpperCase() : null,
+        numberCards: Number(s.numberCards ?? 0),
+      };
+    }
+
+    fs.writeFileSync(path.join(dir, 'sets-cache.json'), JSON.stringify(setsMap, null, 2));
+    console.log(`Successfully cached ${Object.keys(setsMap).length} sets to src/data/sets-cache.json`);
+  } catch (err) {
+    console.warn("Warning: Failed to fetch /sets metadata:", err.message);
+  }
 }
 
 async function buildCache() {
   console.log("Fetching full card database from SWUDB API...");
   try {
+    const dir = path.join(__dirname, '../src/data');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    await buildSetsCache(dir);
+
     const cardsArray = await fetchCards('https://api.swu-db.com/cards/search?q=*');
 
     for (const setCode of PREVIEW_SETS) {
       const previewUrl = `https://api.swu-db.com/cards/search?q=set:${setCode}&format=json&order=setnumber`;
-      // const previewUrl = `https://api.swu-db.com/cards/search?q=${encodeURIComponent(`set:${setCode}`)}&sortorder=preview&sortdir=desc`;
-    
-      // const previewUrl = `https://api.swu-db.com/cards/${setCode}`;
-      console.log(previewUrl)  
       try {
         const previewCards = await fetchCards(previewUrl);
         console.log(`Fetched ${previewCards.length} preview cards for set ${setCode}`);
@@ -64,9 +104,6 @@ async function buildCache() {
         unique: card.Unique,
       };
     });
-
-    const dir = path.join(__dirname, '../src/data');
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
     fs.writeFileSync(path.join(dir, 'card-cache.json'), JSON.stringify(cacheMap, null, 2));
     console.log(`Successfully cached ${Object.keys(cacheMap).length} cards to src/data/card-cache.json`);

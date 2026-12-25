@@ -5,7 +5,9 @@ import {
   buildSynergyDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
+  getBasePlanetsFromCache,
   getLeadersFromCache,
+  hasNextPremierPool,
 } from "./synergyFinder";
 
 const sampleCache: CardCache = {
@@ -212,6 +214,9 @@ describe("filterLegalSynergyPool", () => {
     expect(nextPremierIds).not.toContain("JTL_050");
     expect(nextPremierIds).toContain("LAW_050");
     expect(nextPremierIds).toContain("SKY_010");
+
+    expect(hasNextPremierPool(sampleCache)).toBe(false);
+    expect(hasNextPremierPool(cacheWithBannedAndSets)).toBe(true);
   });
 
   it("includes rotated sets and Premier-only bans in eternal mode", () => {
@@ -249,6 +254,29 @@ describe("buildHeuristicSynergies", () => {
     expect(res.strategy).toContain("The Warrior");
     expect(res.recommendedCards.map((r) => r.id)).toContain("LAW_050");
   });
+
+  it("chooses the single strongest base color at deck-building time when baseAspect is Any", () => {
+    const warrior = getLeadersFromCache(sampleCache)[0];
+    const pool = filterLegalSynergyPool({
+      cardCache: sampleCache,
+      leader: warrior,
+      baseAspect: "Any",
+      format: "premier",
+    });
+
+    const deck = buildSynergyDeck({
+      recommendedCards: [
+        { id: "LAW_050", name: "Nimble Swoop", role: "Core Synergy", reason: "Ambush" },
+      ],
+      legalPool: pool,
+      leaderAspects: warrior.aspects,
+      baseAspect: "Any",
+    });
+
+    expect(deck.chosenBaseColor).toBe("Cunning");
+    expect(deck.cards.map((c) => c.id)).toContain("LAW_050");
+    expect(deck.cards.map((c) => c.id)).not.toContain("LAW_060");
+  });
 });
 
 describe("baseOptions & buildSynergyDeck", () => {
@@ -257,6 +285,24 @@ describe("baseOptions & buildSynergyDeck", () => {
   it("includes single-aspect +2 splash cards when allowSplash is enabled and scores trait/force matches", () => {
     const cacheWithOptions: CardCache = {
       ...sampleCache,
+      HMW_025: {
+        name: "Shield Generator",
+        subtitle: "Endor",
+        type: "Base",
+        set: "HMW",
+        number: "025",
+        aspects: ["Command"],
+      },
+      HMW_099: {
+        name: "Ewok Scout",
+        type: "Unit",
+        cost: 2,
+        set: "HMW",
+        number: "099",
+        aspects: ["Cunning"],
+        traits: ["EWOK"],
+        text: "If you control an Endor base, gain +1/+1.",
+      },
       LAW_070: {
         name: "Force Strike",
         type: "Event",
@@ -269,13 +315,20 @@ describe("baseOptions & buildSynergyDeck", () => {
       },
     };
 
+    expect(getBasePlanetsFromCache(cacheWithOptions, "premier")).toEqual(["Endor"]);
+    expect(getBasePlanetsFromCache(cacheWithOptions, "single_set", "LAW")).toEqual([]);
+
     const withSplash = filterLegalSynergyPool({
       cardCache: cacheWithOptions,
       leader: warrior,
       baseAspect: "Cunning",
-      baseOptions: { allowSplash: true, baseTrait: "VEHICLE", useForce: true },
+      baseOptions: { allowSplash: true, baseTrait: "VEHICLE", basePlanet: "Endor", useForce: true },
       format: "premier",
     });
+
+    const ewok = withSplash.find((c) => c.id === "HMW_099");
+    expect(ewok).toBeDefined();
+    expect(ewok?.relevanceScore).toBeGreaterThanOrEqual(8);
 
     const tank = withSplash.find((c) => c.id === "LAW_060");
     expect(tank).toBeDefined();
@@ -350,5 +403,11 @@ describe("baseOptions & buildSynergyDeck", () => {
     expect(deck.cards.find((c) => c.id === "LAW_101")?.isSynergyPick).toBe(true);
     expect(deck.exportText).toContain("Unit 1 (LAW_101)");
     expect(deck.exportText).toContain("Sideboard");
+
+    const mainNames = new Set(deck.cards.map((c) => c.name));
+    expect(mainNames.size).toBe(deck.cards.length);
+    for (const sb of deck.sideboard) {
+      expect(mainNames.has(sb.name)).toBe(false);
+    }
   });
 });

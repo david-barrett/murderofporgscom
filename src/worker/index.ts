@@ -533,6 +533,7 @@ app.post("/api/synergy", async (c) => {
 			baseAspect?: string;
 			allowSplash?: boolean;
 			baseTrait?: string;
+			basePlanet?: string;
 			useForce?: boolean;
 			format?: SynergyFormat;
 			selectedSet?: string;
@@ -553,6 +554,7 @@ app.post("/api/synergy", async (c) => {
 		const selectedSet = body.selectedSet || leaderRaw.set || "";
 		const allowSplash = Boolean(body.allowSplash);
 		const baseTrait = body.baseTrait?.trim() || "";
+		const basePlanet = body.basePlanet?.trim() || "";
 		const useForce = Boolean(body.useForce);
 
 		const candidates = filterLegalSynergyPool({
@@ -565,7 +567,7 @@ app.post("/api/synergy", async (c) => {
 				traits: leaderRaw.traits,
 			},
 			baseAspect,
-			baseOptions: { allowSplash, baseTrait, useForce },
+			baseOptions: { allowSplash, baseTrait, basePlanet, useForce },
 			format,
 			selectedSet: format === "single_set" ? selectedSet : undefined,
 			maxCandidates: 450,
@@ -598,16 +600,17 @@ Leader:
 - Front Ability (text): ${leaderRaw.text || "None"}
 - Deployed Unit Ability (back_text): ${leaderRaw.back_text || "None"}
 
-Base Color / Aspect Filter: ${baseAspect}
+Base Color / Aspect Filter: ${baseAspect === "Any" ? "Any (recommend top synergies across compatible Base colors)" : baseAspect}
 Base Options:
 - Out-of-Aspect Splash (+2 cost): ${allowSplash ? "Enabled (consider high-impact [SPLASH +2c] cards worth paying 2 extra resources)" : "Disabled (in-aspect only)"}
 - Base Trait Synergy: ${baseTrait || "None"}
+- Base Planet / Location: ${basePlanet || "None"}
 - Force Base (grants the Force): ${useForce ? "Yes — prioritize cards that use or care about the Force" : "No"}
 Format / Card Pool Scope: ${scopeDescription}
 
 Return ONLY a single valid JSON object (no markdown, no backticks) with this exact structure:
 {
-  "strategy": "2-3 sentence summary explaining how this Leader's front/back abilities and Base color synergize in this format.",
+  "strategy": "2-3 sentence summary explaining how the Leader's front/back abilities synergize with the candidate pool in this format.",
   "synergyThemes": [
     {
       "theme": "Short theme name (e.g. Yellow Ambush Tempo, Trait Payoffs)",

@@ -50,6 +50,7 @@ export interface SynergyCandidate {
 export interface BaseSynergyOptions {
   allowSplash?: boolean;
   baseTrait?: string;
+  basePlanet?: string;
   useForce?: boolean;
 }
 
@@ -66,6 +67,7 @@ export interface BuiltDeckCard {
 }
 
 export interface BuiltDeckResult {
+  chosenBaseColor?: string;
   cards: BuiltDeckCard[];
   sideboard: BuiltDeckCard[];
   totalCards: number;
@@ -90,6 +92,7 @@ export interface SynergyTheme {
 }
 
 export interface SynergyAnalysisResult {
+  recommendedBaseColor?: string;
   strategy: string;
   synergyThemes: SynergyTheme[];
   recommendedCards: SynergyRecommendation[];
@@ -201,18 +204,17 @@ function isSetLegalForFormat(
   return true;
 }
 
-/** Return true if a "Next Premier" preview is applicable (upcoming sets or sets pending rotation exist). */
+/** Return true if cardCache contains at least one non-Twin-Suns card from a future/upcoming set. */
 export function hasNextPremierPool(cardCache: CardCache): boolean {
   const todayStr = getTodayIsoDate();
-  for (const [code, cfg] of Object.entries(SET_CONFIG)) {
-    if (isTwinSunsSet(code)) continue;
-    if (cfg.dateLegal && cfg.dateLegal > todayStr) return true;
-  }
   for (const raw of Object.values(cardCache || {})) {
     if (!raw?.set) continue;
     const code = String(raw.set).toUpperCase();
     if (isTwinSunsSet(code)) continue;
-    if (NEXT_PREMIER_ROTATING_SETS.has(code) || !SET_CONFIG[code]) return true;
+    const cfg = SET_CONFIG[code];
+    if (!cfg || (cfg.dateLegal && cfg.dateLegal > todayStr)) {
+      return true;
+    }
   }
   return false;
 }
@@ -278,6 +280,69 @@ export function getAvailableSets(cardCache: CardCache): Array<{ code: string; la
   return ordered;
 }
 
+/**
+ * Scan cardCache (optionally scoped to format/selectedSet) for Base planet/location
+ * subtitles that are explicitly referenced in card text (e.g. "if you control an Endor base").
+ */
+export function getBasePlanetsFromCache(
+  cardCache: CardCache,
+  format?: SynergyFormat,
+  selectedSet = ""
+): string[] {
+  const allSubtitles = new Set<string>();
+  const todayStr = getTodayIsoDate();
+  const targetSet = selectedSet.trim().toUpperCase();
+  const searchableTexts: string[] = [];
+
+  for (const [rawKey, raw] of Object.entries(cardCache || {})) {
+    if (!raw) continue;
+    const typeUpper = String(raw.type ?? "").toUpperCase();
+    if (typeUpper === "BASE") {
+      if (raw.subtitle) {
+        const sub = String(raw.subtitle).trim();
+        if (sub) allSubtitles.add(sub);
+      }
+      continue;
+    }
+
+    const setCode = String(raw.set || "").toUpperCase();
+    if (isTwinSunsSet(setCode)) continue;
+    if (format && !isSetLegalForFormat(setCode, format, targetSet, todayStr)) {
+      continue;
+    }
+
+    const id = normalizeCardId(raw.id || rawKey);
+    const cardName = String(raw.name || "");
+    const cardSubtitle = raw.subtitle ? String(raw.subtitle) : undefined;
+    if (
+      (format === "premier" || format === "next_premier") &&
+      isCardBanned(id, cardName, cardSubtitle, PREMIER_BAN_LIST, todayStr)
+    ) {
+      continue;
+    }
+    if (
+      format === "eternal" &&
+      isCardBanned(id, cardName, cardSubtitle, ETERNAL_BAN_LIST, todayStr)
+    ) {
+      continue;
+    }
+
+    if (raw.text) searchableTexts.push(String(raw.text));
+    if (raw.back_text) searchableTexts.push(String(raw.back_text));
+  }
+
+  const matched: string[] = [];
+  for (const planet of allSubtitles) {
+    const escaped = planet.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`\\b${escaped}\\s+base\\b`, "i");
+    if (searchableTexts.some((t) => re.test(t))) {
+      matched.push(planet);
+    }
+  }
+
+  return matched.sort((a, b) => a.localeCompare(b));
+}
+
 const SYNERGY_KEYWORDS = [
   "ambush",
   "sentinel",
@@ -336,6 +401,12 @@ function scoreCandidateSynergy(
   if (baseTraitClean) {
     if (cardTraits.includes(baseTraitClean)) score += 6;
     if (cardText.includes(baseTraitClean)) score += 5;
+  }
+
+  const basePlanetClean = baseOptions.basePlanet?.trim().toLowerCase();
+  if (basePlanetClean) {
+    if (cardText.includes(basePlanetClean)) score += 8;
+    if (cardTraits.includes(basePlanetClean)) score += 6;
   }
 
   if (baseOptions.useForce) {
@@ -515,6 +586,7 @@ export function buildHeuristicSynergies(params: {
         : format === "next_premier"
           ? "Next Set Premier"
           : "Eternal";
+
   const colorLabel =
     baseAspect && baseAspect.toLowerCase() !== "any" ? baseAspect : "Any Base Color";
 
@@ -563,9 +635,64 @@ function costBucketKey(cost: number): string {
 export function buildSynergyDeck(params: {
   recommendedCards: SynergyRecommendation[];
   legalPool: SynergyCandidate[];
+  leaderAspects?: string[];
+  baseAspect?: string;
+  allowSplash?: boolean;
   targetSize?: number;
 }): BuiltDeckResult {
-  const { recommendedCards, legalPool, targetSize = 50 } = params;
+  const {
+    recommendedCards,
+    legalPool,
+    leaderAspects = [],
+    baseAspect = "Any",
+    allowSplash = false,
+    targetSize = 50,
+  } = params;
+
+  // If baseAspect is "Any", pick the single strongest Base Color from recommendedCards + legalPool
+  let chosenBaseColor =
+    baseAspect && baseAspect.toLowerCase() !== "any" ? baseAspect : undefined;
+  let scopedPool = legalPool;
+
+  if (!chosenBaseColor) {
+    const baseColors = ["Aggression", "Command", "Cunning", "Vigilance"];
+    const leaderLower = new Set(leaderAspects.map((a) => a.toLowerCase()));
+    const recIds = new Set(recommendedCards.map((r) => r.id.toUpperCase()));
+    const recNames = new Set(recommendedCards.map((r) => r.name.toLowerCase()));
+
+    let bestColor = "Cunning";
+    let bestScore = -1;
+
+    for (const color of baseColors) {
+      const allowed = new Set([...leaderLower, color.toLowerCase()]);
+      let score = 0;
+      for (const c of legalPool) {
+        const inAspect = c.aspects.every((a) => allowed.has(a.toLowerCase()));
+        if (!inAspect) continue;
+        const isRec =
+          recIds.has(c.id.toUpperCase()) || recNames.has(c.name.toLowerCase());
+        score += isRec ? 20 + c.relevanceScore : c.relevanceScore > 0 ? 2 : 0;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestColor = color;
+      }
+    }
+
+    chosenBaseColor = bestColor;
+    const allowedFinal = new Set([...leaderLower, chosenBaseColor.toLowerCase()]);
+    scopedPool = legalPool
+      .map((c) => {
+        const penalty =
+          c.aspects.filter((a) => !allowedFinal.has(a.toLowerCase())).length * 2;
+        return {
+          ...c,
+          isSplash: penalty > 0,
+          aspectPenalty: penalty,
+        };
+      })
+      .filter((c) => (allowSplash ? c.aspectPenalty <= 2 : c.aspectPenalty === 0));
+  }
 
   const targetCurve: Record<string, number> = {
     "1": 5,
@@ -589,9 +716,11 @@ export function buildSynergyDeck(params: {
 
   const poolById = new Map<string, SynergyCandidate>();
   const poolByName = new Map<string, SynergyCandidate>();
-  for (const c of legalPool) {
+  for (const c of scopedPool) {
     poolById.set(c.id.toUpperCase(), c);
-    poolByName.set(c.name.toLowerCase(), c);
+    if (!poolByName.has(c.name.toLowerCase())) {
+      poolByName.set(c.name.toLowerCase(), c);
+    }
   }
 
   const normalizeType = (rawType: string): "Unit" | "Event" | "Upgrade" => {
@@ -608,8 +737,9 @@ export function buildSynergyDeck(params: {
     respectCaps: boolean
   ) => {
     if (totalCards >= targetSize) return;
+    const nameKey = card.name.trim().toLowerCase();
     const maxAllowed = getCardMaxCopies(card.text);
-    const current = addedCounts.get(card.id) ?? 0;
+    const current = addedCounts.get(nameKey) ?? 0;
     if (current >= maxAllowed) return;
 
     const cardType = normalizeType(card.type);
@@ -624,16 +754,16 @@ export function buildSynergyDeck(params: {
     }
     if (toAdd <= 0) return;
 
-    addedCounts.set(card.id, current + toAdd);
+    addedCounts.set(nameKey, current + toAdd);
     totalCards += toAdd;
     typeCounts[cardType] += toAdd;
     curve[bucket] += toAdd;
 
-    const existing = builtMap.get(card.id);
+    const existing = builtMap.get(nameKey);
     if (existing) {
       existing.count += toAdd;
     } else {
-      builtMap.set(card.id, {
+      builtMap.set(nameKey, {
         id: card.id,
         name: card.name,
         count: toAdd,
@@ -647,18 +777,22 @@ export function buildSynergyDeck(params: {
     }
   };
 
-  // Pass 1: Include recommended synergy cards (2-3 copies each; 2 for 5+ cost or splash)
+  // Pass 1: Include recommended synergy cards once each (2-3 copies; 2 for 5+ cost or splash)
+  const seenSynergyNames = new Set<string>();
   for (const rec of recommendedCards) {
     const found =
       poolById.get(rec.id.toUpperCase()) ?? poolByName.get(rec.name.toLowerCase());
     if (!found) continue;
+    const nameKey = found.name.trim().toLowerCase();
+    if (seenSynergyNames.has(nameKey)) continue;
+    seenSynergyNames.add(nameKey);
     const effectiveCost = found.cost + (found.aspectPenalty ?? 0);
     const desired = found.isSplash || effectiveCost >= 5 ? 2 : 3;
     addCopies(found, desired, true, false);
   }
 
   // Pass 2: Fill remaining curve & type ratios using in-aspect legal cards
-  const inAspectPool = legalPool.filter((c) => !c.isSplash);
+  const inAspectPool = scopedPool.filter((c) => !c.isSplash);
   for (const card of inAspectPool) {
     if (totalCards >= targetSize) break;
     addCopies(card, 3, false, true);
@@ -695,18 +829,18 @@ export function buildSynergyDeck(params: {
 
   for (const card of sideboardCandidates) {
     if (sideboardCount >= SIDEBOARD_TARGET) break;
-    const maxAllowed = getCardMaxCopies(card.text);
-    const alreadyUsed = addedCounts.get(card.id) ?? 0;
-    const roomForCard = maxAllowed - alreadyUsed;
-    if (roomForCard <= 0) continue;
+    const nameKey = card.name.trim().toLowerCase();
+    // Do not suggest a card in the sideboard if it is already in the main deck or sideboard
+    if (addedCounts.has(nameKey) || sideboardMap.has(nameKey)) continue;
 
-    const toAdd = Math.min(2, roomForCard, SIDEBOARD_TARGET - sideboardCount);
+    const maxAllowed = getCardMaxCopies(card.text);
+    const toAdd = Math.min(2, maxAllowed, SIDEBOARD_TARGET - sideboardCount);
     if (toAdd <= 0) continue;
 
-    addedCounts.set(card.id, alreadyUsed + toAdd);
+    addedCounts.set(nameKey, toAdd);
     sideboardCount += toAdd;
 
-    sideboardMap.set(card.id, {
+    sideboardMap.set(nameKey, {
       id: card.id,
       name: card.name,
       count: toAdd,
@@ -739,6 +873,7 @@ export function buildSynergyDeck(params: {
       : mainText;
 
   return {
+    chosenBaseColor,
     cards,
     sideboard,
     totalCards,
