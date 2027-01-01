@@ -19,6 +19,8 @@ interface DeckGalleryProps {
   /** What a card costs on top for its aspects. Cards with any get a label such as "+2". */
   extraCost?: (card: DeckCard) => number;
   onPreview: (preview: CardPreviewState) => void;
+  /** Styles for the box around the cards, below the hint. */
+  className?: string;
 }
 
 const LEADER_ROW_WIDTH =
@@ -86,6 +88,7 @@ export function DeckGallery({
   comments = {},
   extraCost,
   onPreview,
+  className = "",
 }: DeckGalleryProps) {
   const [commentsOn, setCommentsOn] = useState(true);
   const commentFor = (card: DeckCard) => comments[normalizeCardId(card.id)]?.trim() ?? "";
@@ -104,107 +107,108 @@ export function DeckGallery({
   };
 
   return (
-    <div style={LAYOUT_VARS} className="space-y-7">
-      <div>
-        <div className="flex items-baseline justify-between gap-3">
-          <SectionTitle title={LEADER_ROW.title} accent={LEADER_ROW.accent} />
-          {hasComments ? (
-            <Switch
-              label="Card comments"
-              checked={commentsOn}
-              onChange={setCommentsOn}
-              className="-mt-3 mb-0.5"
+    <div className="space-y-2">
+      <p className="text-right text-[11px] italic text-slate-400">Click any card to enlarge it</p>
+      <div style={LAYOUT_VARS} className={`space-y-7 ${className}`}>
+        <div>
+          <div className="flex items-baseline justify-between gap-3">
+            <SectionTitle title={LEADER_ROW.title} accent={LEADER_ROW.accent} />
+            {hasComments && (
+              <Switch
+                label="Card comments"
+                checked={commentsOn}
+                onChange={setCommentsOn}
+                className="-mt-3 mb-0.5"
+              />
+            )}
+          </div>
+          <div className="flex w-[var(--phone-leader-row)] gap-2 min-[641px]:w-[var(--wide-leader-row)] sm:gap-3">
+            <CardTile
+              label={`${leader.name} (leader front)`}
+              url={leader.frontUrl}
+              onClick={previewLeader("front")}
+              className="aspect-[7/5] min-w-0"
+              style={{ flex: LEADER_ROW.frontWidth }}
             />
-          ) : (
-            <span className="text-[11px] italic text-slate-400">Click any card to enlarge it</span>
-          )}
-        </div>
-        <div className="flex w-[var(--phone-leader-row)] gap-2 min-[641px]:w-[var(--wide-leader-row)] sm:gap-3">
-          <CardTile
-            label={`${leader.name} (leader front)`}
-            url={leader.frontUrl}
-            onClick={previewLeader("front")}
-            className="aspect-[7/5] min-w-0"
-            style={{ flex: LEADER_ROW.frontWidth }}
-          />
-          <CardTile
-            label={`${leader.name} (leader back)`}
-            url={leader.backUrl}
-            onClick={previewLeader("back")}
-            className="aspect-[5/7] min-w-0"
-            style={{ flex: LEADER_ROW.backWidth }}
-          />
-          <CardTile
-            label={base.name}
-            url={base.frontUrl}
-            onClick={() =>
-              base.frontUrl &&
-              onPreview({ name: base.name, url: base.frontUrl, orientation: "horizontal" })
-            }
-            className="aspect-[7/5] min-w-0"
-            style={{ flex: LEADER_ROW.baseWidth }}
-          />
-        </div>
-      </div>
-
-      {buildDeckSections(main, side).map((section) => (
-        <div key={section.id}>
-          <SectionTitle title={section.title} accent={section.accent} />
-          <div
-            className={
-              showComments
-                ? "grid gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-3"
-                : "grid grid-cols-[repeat(var(--phone-cols),minmax(0,1fr))] gap-2 min-[641px]:grid-cols-[repeat(var(--wide-cols),minmax(0,1fr))] sm:gap-3"
-            }
-          >
-            {section.cards.map(({ card, count }, idx) => {
-              const url = card.imageUrl || getCardImageUrl(card);
-              const extra = extraCost?.(card) ?? 0;
-              return (
-                <div
-                  key={`${card.id || card.name}-${idx}`}
-                  className={showComments ? "flex gap-3" : undefined}
-                >
-                  <div className={showComments ? "w-24 shrink-0" : undefined}>
-                    <div className="mb-1 flex justify-center gap-1">
-                      <span
-                        className="rounded-full px-2 text-xs font-extrabold leading-5 text-slate-950"
-                        style={{ backgroundColor: section.accent }}
-                      >
-                        ×{count}
-                      </span>
-                      {extra > 0 && (
-                        <span
-                          title={`Costs ${extra} more, because the leader and base don't have its aspects`}
-                          className="rounded-full bg-slate-700 px-1.5 text-xs font-bold leading-5 text-amber-300"
-                        >
-                          +{extra}
-                        </span>
-                      )}
-                    </div>
-                    <CardTile
-                      label={card.name || card.id}
-                      url={url}
-                      onClick={() => url && onPreview({ name: card.name, url })}
-                      className="aspect-[5/7] w-full"
-                    />
-                  </div>
-                  {showComments && (
-                    <div className="min-w-0 flex-1 pt-6">
-                      <p className="text-xs font-bold text-slate-100">{card.name || card.id}</p>
-                      {commentFor(card) && (
-                        <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                          {commentFor(card)}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            <CardTile
+              label={`${leader.name} (leader back)`}
+              url={leader.backUrl}
+              onClick={previewLeader("back")}
+              className="aspect-[5/7] min-w-0"
+              style={{ flex: LEADER_ROW.backWidth }}
+            />
+            <CardTile
+              label={base.name}
+              url={base.frontUrl}
+              onClick={() =>
+                base.frontUrl &&
+                onPreview({ name: base.name, url: base.frontUrl, orientation: "horizontal" })
+              }
+              className="aspect-[7/5] min-w-0"
+              style={{ flex: LEADER_ROW.baseWidth }}
+            />
           </div>
         </div>
-      ))}
+
+        {buildDeckSections(main, side).map((section) => (
+          <div key={section.id}>
+            <SectionTitle title={section.title} accent={section.accent} />
+            <div
+              className={
+                showComments
+                  ? "grid gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-3"
+                  : "grid grid-cols-[repeat(var(--phone-cols),minmax(0,1fr))] gap-2 min-[641px]:grid-cols-[repeat(var(--wide-cols),minmax(0,1fr))] sm:gap-3"
+              }
+            >
+              {section.cards.map(({ card, count }, idx) => {
+                const url = card.imageUrl || getCardImageUrl(card);
+                const extra = extraCost?.(card) ?? 0;
+                return (
+                  <div
+                    key={`${card.id || card.name}-${idx}`}
+                    className={showComments ? "flex gap-3" : undefined}
+                  >
+                    <div className={showComments ? "w-24 shrink-0" : undefined}>
+                      <div className="mb-1 flex justify-center gap-1">
+                        <span
+                          className="rounded-full px-2 text-xs font-extrabold leading-5 text-slate-950"
+                          style={{ backgroundColor: section.accent }}
+                        >
+                          ×{count}
+                        </span>
+                        {extra > 0 && (
+                          <span
+                            title={`Costs ${extra} more, because the leader and base don't have its aspects`}
+                            className="rounded-full bg-slate-700 px-1.5 text-xs font-bold leading-5 text-amber-300"
+                          >
+                            +{extra}
+                          </span>
+                        )}
+                      </div>
+                      <CardTile
+                        label={card.name || card.id}
+                        url={url}
+                        onClick={() => url && onPreview({ name: card.name, url })}
+                        className="aspect-[5/7] w-full"
+                      />
+                    </div>
+                    {showComments && (
+                      <div className="min-w-0 flex-1 pt-6">
+                        <p className="text-xs font-bold text-slate-100">{card.name || card.id}</p>
+                        {commentFor(card) && (
+                          <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                            {commentFor(card)}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -988,8 +988,9 @@ const mainDeckPool = useMemo(
         </div>
 
         {/* DECK VIEW: same layout as the shared deck image */}
-        <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl">
+        <section>
           <DeckGallery
+            className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl"
             leader={{ name: leaderName, frontUrl: leaderFrontUrl, backUrl: leaderBackUrl }}
             base={{ name: baseName, frontUrl: baseFrontUrl }}
             main={analysis.parsedCards}
