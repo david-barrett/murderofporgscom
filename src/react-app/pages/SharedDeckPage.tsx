@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Copy, Crosshair, Download, Image as ImageIcon } from "lucide-react";
 import { Seo } from "../components/Seo";
 import { PageViewMetrics } from "../components/PageViewMetrics";
+import { ErrorCard } from "../components/ErrorCard";
+import { INVALID_DECK_METRICS_SLUG, SilentPageView } from "../components/SilentPageView";
 import { type CardCache, type Deck } from "../../lib/decks";
-import { decodeDeckLinkToken } from "../../lib/deckProto";
+import { InvalidDeckLinkError, decodeDeckLinkToken } from "../../lib/deckProto";
 import {
   type DeckImages,
   renderDeckImages,
@@ -19,52 +21,53 @@ const CACHE = (cardCache || {}) as CardCache;
 export default function SharedDeckPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("d") || "";
+  const shared = useMemo(() => {
+    try {
+      return decodeDeckLinkToken(token, CACHE);
+    } catch (err) {
+      console.warn("Could not open the deck link:", err);
+      return null;
+    }
+  }, [token]);
 
-  const [deck, setDeck] = useState<Deck | null>(null);
-  const [deckName, setDeckName] = useState("Shared SWU Deck");
+  if (!shared) {
+    return (
+      <>
+        <SilentPageView slug={INVALID_DECK_METRICS_SLUG} />
+        <Seo title="Invalid link" path="/deck" noIndex />
+        <ErrorCard
+          title="Invalid link"
+          links={[
+            { to: "/deckgrader", label: "Deck Grader" },
+            { to: "/synergy", label: "Leader Synergy Finder" },
+          ]}
+        >
+          {new InvalidDeckLinkError().message}
+        </ErrorCard>
+      </>
+    );
+  }
+  return <SharedDeck key={token} token={token} deck={shared.deck} seed={shared.seed} />;
+}
+
+function SharedDeck({ token, deck, seed }: { token: string; deck: Deck; seed: number }) {
+  const deckName = `${deck.leader.name || "Shared"} Deck`;
   const [images, setImages] = useState<DeckImages | null>(null);
-  const [isLoading, setIsLoading] = useState(Boolean(token));
-  const [errorMsg, setErrorMsg] = useState<string | null>(
-    token ? null : "No deck link token (?d=...) provided."
-  );
+  const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!token) {
-      setIsLoading(false);
-      setErrorMsg("No deck link token (?d=...) provided.");
-      return;
-    }
-
     let cancelled = false;
     let rendered: DeckImages | null = null;
-    setImages(null);
-    setIsLoading(true);
-    setErrorMsg(null);
 
     (async () => {
       try {
-        const decoded = decodeDeckLinkToken(token, CACHE);
-        const resolvedName = `${decoded.deck.leader.name || "Shared"} Deck`;
-        setDeck(decoded.deck);
-        setDeckName(resolvedName);
-
-        rendered = await renderDeckImages({
-          deck: decoded.deck,
-          deckName: resolvedName,
-          seed: decoded.seed,
-          logoUrl: mopAltLogo,
-        });
+        rendered = await renderDeckImages({ deck, deckName, seed, logoUrl: mopAltLogo });
         if (cancelled) revokeDeckImages(rendered);
         else setImages(rendered);
       } catch (err) {
-        if (!cancelled) {
-          setErrorMsg(
-            err instanceof Error ? err.message : "Failed to decode shared deck."
-          );
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
+        console.warn("Could not draw the deck image:", err);
+        if (!cancelled) setFailed(true);
       }
     })();
 
@@ -72,9 +75,9 @@ export default function SharedDeckPage() {
       cancelled = true;
       revokeDeckImages(rendered);
     };
-  }, [token]);
+  }, [deck, deckName, seed]);
 
-  const safeFileName = `${(deckName || "swu-deck")
+  const safeFileName = `${deckName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")}.png`;
@@ -96,11 +99,9 @@ export default function SharedDeckPage() {
               <h1 className="text-base sm:text-lg font-bold text-slate-100 truncate">
                 {deckName}
               </h1>
-              {deck && (
-                <p className="text-xs text-slate-400 truncate">
-                  {deck.leader.name} · {deck.base.name}
-                </p>
-              )}
+              <p className="text-xs text-slate-400 truncate">
+                {deck.leader.name} · {deck.base.name}
+              </p>
             </div>
           </div>
 
@@ -142,13 +143,13 @@ export default function SharedDeckPage() {
         </header>
 
         <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-2xl flex items-center justify-center min-h-[320px]">
-          {isLoading ? (
+          {!images && !failed ? (
             <div className="py-16 text-center space-y-3">
               <div className="inline-block animate-spin rounded-full h-8 w-8 border-2 border-cyan-400 border-t-transparent" />
               <p className="text-xs text-slate-400">Rendering deck image...</p>
             </div>
-          ) : errorMsg ? (
-            <p className="text-xs text-red-400 py-10">{errorMsg}</p>
+          ) : failed ? (
+            <p className="text-xs text-red-400 py-10">The deck image couldn't be drawn. Try reloading the page.</p>
           ) : images ? (
             <picture className="w-full">
               {images.phoneUrl && (
@@ -162,7 +163,7 @@ export default function SharedDeckPage() {
             </picture>
           ) : null}
         </div>
-        {deck && !errorMsg && <PageViewMetrics route="deck" />}
+        <PageViewMetrics route="deck" />
       </div>
     </>
   );

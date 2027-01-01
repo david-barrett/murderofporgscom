@@ -47,7 +47,7 @@ import {
   hasNextPremierPool,
   pickLegalBase,
 } from "../../lib/synergyFinder";
-import { decodeDeckLinkToken, encodeDeckLinkToken } from "../../lib/deckProto";
+import { InvalidDeckLinkError, decodeDeckLinkToken, encodeDeckLinkToken } from "../../lib/deckProto";
 import { findCardData } from "../../lib/deckGrader";
 import { buildMetaStats } from "../../lib/metaStats";
 import cardCache from "../../data/card-cache.json";
@@ -130,7 +130,7 @@ export default function SynergyFinderPage() {
   const [traceId, setTraceId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<SynergyAnalysisResult | null>(null);
-  const [linkError, setLinkError] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [built, setBuilt] = useState<BuiltDeckView | null>(null);
   const builtDeck = built?.result;
   const shareableBuiltDeck = built?.deck;
@@ -153,7 +153,7 @@ export default function SynergyFinderPage() {
     setResult(null);
     setSource(null);
     setErrorMsg(null);
-    setLinkError(false);
+    setLinkError(null);
     setBuilt(null);
     setCopiedDeck(false);
     setShowShareModal(false);
@@ -170,10 +170,7 @@ export default function SynergyFinderPage() {
     try {
       const { deck } = decodeDeckLinkToken(token, CACHE);
       const leader = leaders.find((l) => l.id === deck.leader.id);
-      const cards = [deck.base, ...deck.main, ...deck.side];
-      if (!leader || deck.main.length === 0 || cards.some((c) => !c.name)) {
-        throw new Error("The link has cards this page doesn't know");
-      }
+      if (!leader) throw new InvalidDeckLinkError();
 
       const isIn = (f: SynergyFormat) => filterLeadersByFormat([leader], f, selectedSet).length > 0;
       const nextFormat = [format, "premier" as const, "eternal" as const].find(isIn);
@@ -190,7 +187,7 @@ export default function SynergyFinderPage() {
       setBuilt({ result: describeLinkedDeck(deck, META_STATS), deck, token });
     } catch (err) {
       console.warn("Could not open the deck link:", err);
-      setLinkError(true);
+      setLinkError(new InvalidDeckLinkError().message);
     }
   };
 
@@ -374,7 +371,7 @@ export default function SynergyFinderPage() {
             className="bg-red-950/60 border border-red-800/80 rounded-xl p-3.5 text-xs text-red-200 flex items-start gap-2.5"
           >
             <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-            This deck link doesn't work. Check that you copied all of it, or pick a leader below.
+            {linkError}
           </div>
         )}
 

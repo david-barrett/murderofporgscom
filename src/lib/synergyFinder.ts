@@ -899,7 +899,7 @@ export function describeLinkedDeck(deck: Deck, metaStats?: MetaStats | null): Bu
     if (comment) cardComments[normalizeCardId(card.id)] = comment;
     return {
       id: card.id,
-      name: card.name,
+      name: card.name || card.id,
       count: card.count,
       cost: card.cost + card.aspects.filter((a) => !allowed.has(a)).length * 2,
       type: formatCardTypeLabel(card.type),

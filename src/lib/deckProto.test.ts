@@ -9,6 +9,7 @@ import {
   parseSWUDBDeck,
 } from "./decks";
 import {
+  InvalidDeckLinkError,
   ProtoSetId,
   cardIdToProtoEntry,
   createSeededRng,
@@ -144,6 +145,20 @@ describe("deckProto", () => {
 
     const deck = parseSWUDBDeck({ deck: [{ id: "UNKNOWN", name: "Open Fire", count: 3 }] }, {});
     expect(() => encodeDeckLinkToken(deck)).toThrow(/Open Fire/);
+  });
+
+  it.each([
+    ["missing", ""],
+    ["not base64", "%%%broken"],
+    ["not a deck", "hello"],
+    ["cut short", "CAEQjigYmBAyAq4hUgKq"],
+    ["a later version", "CAIQjigYmBAyAq4hUgKqHA"],
+    ["without cards", "CAEQjigYmBA"],
+    ["with no cards we know", "CAEQjigYmBAyAv8H"],
+  ])("gives one plain error for a link that is %s", (_, token) => {
+    const open = () => decodeDeckLinkToken(token, sampleCache);
+    expect(open).toThrow(InvalidDeckLinkError);
+    expect(open).toThrow(/^This deck link doesn't work\. Check that you copied all of it\.$/);
   });
 
   it("finds every cached card from its shared link ID", () => {

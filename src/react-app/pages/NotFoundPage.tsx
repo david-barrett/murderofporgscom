@@ -1,5 +1,5 @@
-import { Link, useLocation } from "react-router-dom";
-import sadPorg from "../assets/sad_porg.png";
+import { useLocation } from "react-router-dom";
+import { ErrorCard } from "../components/ErrorCard";
 import { Seo } from "../components/Seo";
 import {
 	NOT_FOUND_METRICS_SLUG,
@@ -19,24 +19,16 @@ export function NotFoundPage() {
 				path={pathname}
 				noIndex
 			/>
-			<section className="content-card page-card not-found">
-				<h2 className="page-title">Page not found</h2>
-				<img
-					className="not-found__illustration"
-					src={sadPorg}
-					alt="Sad porg"
-				/>
-				<p className="not-found__path">
-					Nothing matches <code>{pathname}</code>.
-				</p>
-				<p className="not-found__links">
-					<Link to="/">Home</Link>
-					{" · "}
-					<Link to="/blog">Blog</Link>
-					{" · "}
-					<Link to="/links">Links</Link>
-				</p>
-			</section>
+			<ErrorCard
+				title="Page not found"
+				links={[
+					{ to: "/", label: "Home" },
+					{ to: "/blog", label: "Blog" },
+					{ to: "/links", label: "Links" },
+				]}
+			>
+				Nothing matches <code>{pathname}</code>.
+			</ErrorCard>
 		</>
 	);
 }

@@ -13,7 +13,7 @@ import { CardPreviewModal, type CardPreviewState } from '../components/CardPrevi
 import { DeckShareModal } from '../components/DeckShareModal';
 import { DeckGallery } from '../components/DeckGallery';
 import { AiFeedback } from '../components/AiFeedback';
-import { decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
+import { InvalidDeckLinkError, decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
 import { useDeckAddress } from '../lib/useDeckAddress';
 import {
@@ -224,9 +224,8 @@ export default function DeckGrader() {
       setSelectedMetaDeck(source);
       setImportError('');
     } catch (err) {
-      setImportError(
-        err instanceof Error ? `Invalid shared deck link: ${err.message}` : 'Invalid shared deck link'
-      );
+      console.warn('Could not open the deck link:', err);
+      setImportError(new InvalidDeckLinkError().message);
     }
   };
 
@@ -302,15 +301,12 @@ export default function DeckGrader() {
       } else {
         const dMatch = trimmed.match(/[?&]d=([^&#]+)/);
         if (dMatch) {
-          protoToken = decodeURIComponent(dMatch[1]);
+          protoToken = new URLSearchParams(`d=${dMatch[1]}`).get('d');
         }
       }
 
       if (protoToken) {
         const { deck } = decodeDeckLinkToken(protoToken, resolvedCards);
-        if (deck.main.length === 0) {
-          throw new Error('No cards found in the shared deck link.');
-        }
         showDeck(toSharedDeckSource(deck));
         setImportUrl('');
         setAiAnalysis(null);

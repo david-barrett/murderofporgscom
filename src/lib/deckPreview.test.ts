@@ -17,9 +17,12 @@ describe("getDeckPreview", () => {
     expect(preview?.imagePath).toMatch(/^\/api\/card-image\/[a-z0-9]+\/\d+$/);
   });
 
-  it("returns null for missing, broken or oversized links", () => {
-    expect(getDeckPreview("", CACHE)).toBeNull();
-    expect(getDeckPreview("not-a-deck", CACHE)).toBeNull();
-    expect(getDeckPreview("A".repeat(5000), CACHE)).toBeNull();
+  it("says that missing, broken and oversized links are invalid", () => {
+    for (const token of ["", "not-a-deck", TOKEN.slice(0, 20), "A".repeat(5000)]) {
+      expect(getDeckPreview(token, CACHE)).toMatchObject({
+        title: "Invalid link",
+        imagePath: "/og-default.jpeg",
+      });
+    }
   });
 });

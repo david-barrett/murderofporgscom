@@ -323,11 +323,31 @@ export function encodeDeckLinkToken(deck: Deck): { token: string; seed: number }
   return { token: toBase64Url(encodeDeckProto(data)), seed: getSeed(data) };
 }
 
+/** What visitors see for any link that doesn't work, whatever is wrong with it. */
+export class InvalidDeckLinkError extends Error {
+  /** What was wrong, for the console only. */
+  readonly reason?: unknown;
+
+  constructor(reason?: unknown) {
+    super("This deck link doesn't work. Check that you copied all of it.");
+    this.name = "InvalidDeckLinkError";
+    this.reason = reason;
+  }
+}
+
+/** Throws only InvalidDeckLinkError: for damaged links, and those with no cards we know. */
 export function decodeDeckLinkToken(
   token: string,
   cardCache: CardCache
 ): { deck: Deck; seed: number } {
-  const parsed = decodeDeckProto(fromBase64Url(token.trim()));
+  let parsed: DeckProtoData;
+  let seed: number;
+  try {
+    parsed = decodeDeckProto(fromBase64Url(token.trim()));
+    seed = getSeed(parsed);
+  } catch (err) {
+    throw new InvalidDeckLinkError(err);
+  }
   const toRawCard = (entry: ProtoDeckEntry) => ({
     id: protoEntryToCardId(entry.card),
     count: entry.count,
@@ -342,9 +362,10 @@ export function decodeDeckLinkToken(
     },
     cardCache
   );
+  if (!deck.main.some((card) => card.name)) throw new InvalidDeckLinkError();
 
   if (parsed.builtByAi) deck.builtByAi = true;
-  return { deck, seed: getSeed(parsed) };
+  return { deck, seed };
 }
 
 /** Synchronous helper for computing the starfield seed directly from a Deck. */

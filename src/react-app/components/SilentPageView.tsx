@@ -2,6 +2,8 @@ import { useEffect } from "react";
 
 /** Reserved D1 `post_metrics.slug` for aggregate 404 hits (worker slug regex). */
 export const NOT_FOUND_METRICS_SLUG = "route-not-found";
+/** Visits to /deck with a link that doesn't work. */
+export const INVALID_DECK_METRICS_SLUG = "route-deck-invalid";
 
 function viewSessionKey(slug: string) {
 	return `post_view_recorded:${slug}`;
