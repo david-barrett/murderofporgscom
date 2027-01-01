@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { 
   Cpu, Database, TrendingUp, Swords, 
   CheckCircle2, AlertTriangle, ArrowRightLeft, BarChart3, Sparkles, Crosshair, FileText,
@@ -17,6 +18,7 @@ import { AiFeedback } from '../components/AiFeedback';
 import { InvalidDeckLinkError, decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
 import { useDeckAddress } from '../lib/useDeckAddress';
+import { scrollBelowHeader } from '../lib/scrollBelowHeader';
 import {
   type CardCache,
   type Deck,
@@ -564,6 +566,26 @@ const mainDeckPool = useMemo(
     setIsAnalyzing(false);
   };
 
+  // "Grade This Deck" on the synergy page asks for a grade through the router, not
+  // the address, so a shared link never starts one. Showing the grading tab replaces
+  // the address and drops the request, so reload, back and forward don't repeat it.
+  const location = useLocation();
+  const gradeRef = useRef<HTMLDivElement>(null);
+  const handledRequest = useRef('');
+  const linkedDeckShown = getDeckToken(selectedMetaDeck, resolvedCards) === searchParams.get('d');
+  useEffect(() => {
+    if (!location.state?.autoGrade || !linkedDeckShown) return;
+    if (handledRequest.current === location.key) return;
+    handledRequest.current = location.key;
+    window.scrollTo(0, 0);
+    const card = gradeRef.current;
+    if (card && card.getBoundingClientRect().bottom > window.innerHeight) scrollBelowHeader(card);
+    if (analysis.invalidReason) updateUrl(selectedMetaDeck, activeTab);
+    else void runAiAnalysis();
+    // Run only when a request arrives or its deck has loaded
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key, linkedDeckShown]);
+
   return (
     <>
       <Seo
@@ -716,7 +738,7 @@ const mainDeckPool = useMemo(
 
           {/* RIGHT: GRADE, STATS & ARENA BREAKDOWN */}
           <div className="lg:col-span-2 space-y-6 flex flex-col justify-between min-w-0">
-            <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <div ref={gradeRef} className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5 w-full min-w-0">
                 <div className={`w-20 h-20 rounded-2xl border-2 flex flex-col items-center justify-center font-black shadow-lg shrink-0 ${
                   !grade ? 'text-slate-400 border-slate-700 bg-slate-950/40' :

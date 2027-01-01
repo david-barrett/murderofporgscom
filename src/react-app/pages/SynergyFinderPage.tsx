@@ -25,6 +25,7 @@ import { AiFeedback } from "../components/AiFeedback";
 import { PageViewMetrics } from "../components/PageViewMetrics";
 import { TabBar } from "../components/TabBar";
 import { ASPECT_CONFIG } from "../lib/consts";
+import { scrollBelowHeader } from "../lib/scrollBelowHeader";
 import { useDeckAddress } from "../lib/useDeckAddress";
 import {
   type CardCache,
@@ -156,13 +157,9 @@ export default function SynergyFinderPage() {
 
   useEffect(() => {
     if (!reveal || !resultsRef.current) return;
-    // The header stays at the top of the screen and would cover the tabs
-    const headerHeight = document.querySelector(".site-header")?.clientHeight ?? 0;
     const { top } = resultsRef.current.getBoundingClientRect();
-    const inView = top >= headerHeight && top < window.innerHeight / 2;
-    if (inView && !reveal.always) return;
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.scrollBy({ top: top - headerHeight - 12, behavior: calm ? "auto" : "smooth" });
+    const inView = top >= 0 && top < window.innerHeight / 2;
+    if (reveal.always || !inView) scrollBelowHeader(resultsRef.current);
   }, [reveal]);
 
   const clearScreen = () => {
@@ -1003,6 +1000,7 @@ export default function SynergyFinderPage() {
                         {graderLink && (
                           <Link
                             to={graderLink}
+                            state={{ autoGrade: true }}
                             className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition inline-flex items-center gap-1.5"
                           >
                             <Sparkles size={14} />
