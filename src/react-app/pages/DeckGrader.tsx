@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { 
   Cpu, Database, TrendingUp, Swords, 
@@ -12,9 +12,10 @@ import { PageViewMetrics } from "../components/PageViewMetrics";
 import { Seo } from '../components/Seo';
 import { CardPreviewModal, type CardPreviewState } from '../components/CardPreviewModal';
 import { DeckShareModal } from '../components/DeckShareModal';
-import { decodeDeckLinkToken } from '../../lib/deckProto';
+import { decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
 import {
+  type CardCache,
   type Deck,
   DrawnCard,
   createEmptyDeck,
@@ -72,6 +73,39 @@ function getSetConfig(name: string) {
       };
 }
 
+const TAB_IDS = ['overview', 'matchup', 'sideboard', 'hand', 'ai'];
+
+/** Resolve a saved meta deck, SWUDB import or shared deck to a full Deck. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function resolveDeckSource(source: any, cache: CardCache): Deck {
+  return source._source === 'swudb' ? parseSWUDBDeck(source, cache) : parseMetaDeck(source, cache);
+}
+
+/** The `d` value for a deck, or null if it has a card that links can't hold. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getDeckToken(source: any, cache: CardCache): string | null {
+  try {
+    return encodeDeckLinkToken(resolveDeckSource(source, cache)).token;
+  } catch {
+    return null;
+  }
+}
+
+/** Turn a deck decoded from a share link into the format this page stores. */
+function toSharedDeckSource(deck: Deck) {
+  return {
+    _source: 'swudb',
+    metadata: {
+      name: `${deck.leader.name || 'Shared'} Deck`,
+      author: 'Shared Link',
+    },
+    leader: { id: deck.leader.id, count: 1 },
+    base: { id: deck.base.id, count: 1 },
+    deck: deck.main.map((c) => ({ id: c.id, count: c.count })),
+    sideboard: deck.side.map((c) => ({ id: c.id, count: c.count })),
+  };
+}
+
 const STAR_WARS_LOADING_PHRASES = [
   "Consulting tactical battle droid databanks...",
   "Calibrating deflector shields for opening mulligan...",
@@ -98,55 +132,76 @@ export default function DeckGrader() {
 
   const resolvedCards: Record<string, any> = cardCache || {};
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedPreset, setSelectedPreset] = useState<string>(defaultKey);
   const [selectedMetaDeck, setSelectedMetaDeck] = useState<any>(() =>
     defaultKey ? metaDecks[defaultKey] ?? null : null
   );
   const [showShareModal, setShowShareModal] = useState(false);
 
-  // Hydrate shared deck from ?d=<protobuf token> URL parameter if present
+  // ── Page address ──
+  // ?d= holds the deck and ?tab= the open tab, so the address always links to
+  // what's on screen. Changes replace the address rather than adding history.
+  const urlToken = searchParams.get('d');
+  const urlTab = searchParams.get('tab');
+  const activeTab = urlTab && TAB_IDS.includes(urlTab) ? urlTab : 'overview';
+  // The `d` value for the deck on screen, so the page doesn't load its own change.
+  const shownToken = useRef<string | null>(null);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const updateUrl = (source: any, tab: string) => {
+    const token = source ? getDeckToken(source, resolvedCards) : null;
+    shownToken.current = token;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (token) next.set('d', token);
+        else next.delete('d');
+        if (tab === 'overview') next.delete('tab');
+        else next.set('tab', tab);
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const setActiveTab = (tab: string) => updateUrl(selectedMetaDeck, tab);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const showDeck = (source: any, presetKey = '') => {
+    setSelectedPreset(presetKey);
+    setSelectedMetaDeck(source);
+    updateUrl(source, activeTab);
+  };
+
+  // Load the deck from ?d= when the page opens or the address is changed by hand
   useEffect(() => {
-    const token = searchParams.get('d');
-    if (!token) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { deck } = decodeDeckLinkToken(token, resolvedCards);
-        if (cancelled) return;
-        setSelectedPreset('');
-        setSelectedMetaDeck({
-          _source: 'swudb',
-          metadata: {
-            name: `${deck.leader.name || 'Shared'} Deck`,
-            author: 'Shared Link',
-          },
-          leader: { id: deck.leader.id, count: 1 },
-          base: { id: deck.base.id, count: 1 },
-          deck: deck.main.map((c) => ({ id: c.id, count: c.count })),
-          sideboard: deck.side.map((c) => ({ id: c.id, count: c.count })),
-        });
-      } catch (err) {
-        if (!cancelled) {
-          setImportError(
-            err instanceof Error ? `Invalid shared deck link: ${err.message}` : 'Invalid shared deck link'
-          );
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [searchParams, resolvedCards]);
+    if (!urlToken || urlToken === shownToken.current) return;
+    shownToken.current = urlToken;
+    try {
+      // A saved meta deck keeps its name and author
+      const presetKey = Object.keys(metaDecks).find(
+        (key) => getDeckToken(metaDecks[key], resolvedCards) === urlToken
+      );
+      const source = presetKey
+        ? metaDecks[presetKey]
+        : toSharedDeckSource(decodeDeckLinkToken(urlToken, resolvedCards).deck);
+      setSelectedPreset(presetKey ?? '');
+      setSelectedMetaDeck(source);
+      setImportError('');
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? `Invalid shared deck link: ${err.message}` : 'Invalid shared deck link'
+      );
+    }
+  }, [urlToken, metaDecks, resolvedCards]);
 
   // Resolve the full Deck directly from selectedMetaDeck + cardCache JSON
   const currentDeck = useMemo<Deck>(() => {
     if (!selectedMetaDeck) {
       return createEmptyDeck();
     }
-    return selectedMetaDeck._source === 'swudb'
-      ? parseSWUDBDeck(selectedMetaDeck, resolvedCards)
-      : parseMetaDeck(selectedMetaDeck, resolvedCards);
+    return resolveDeckSource(selectedMetaDeck, resolvedCards);
   }, [selectedMetaDeck, resolvedCards]);
 
   const deckMeta = useMemo<DeckMetaInfo>(
@@ -160,7 +215,6 @@ export default function DeckGrader() {
 
   const deckDisplayText = useMemo(() => formatDeckLines(currentDeck), [currentDeck]);
 
-  const [activeTab, setActiveTab] = useState<string>('overview');
   const [showTargetExplainer, setShowTargetExplainer] = useState(false);
   const [aiAnalysis, setAiAnalysis] = useState<AiCoachAnalysis | null>(null);
   const [aiSource, setAiSource] = useState<'gemini' | 'heuristic' | null>(null);
@@ -192,8 +246,7 @@ export default function DeckGrader() {
     const preset = metaDecks[key];
     if (!preset) return;
 
-    setSelectedPreset(key);
-    setSelectedMetaDeck(preset);
+    showDeck(preset, key);
     setImportError('');
     setAiAnalysis(null);
     setAiSource(null);
@@ -224,18 +277,7 @@ export default function DeckGrader() {
         if (deck.main.length === 0) {
           throw new Error('No cards found in the shared deck link.');
         }
-        setSelectedPreset('');
-        setSelectedMetaDeck({
-          _source: 'swudb',
-          metadata: {
-            name: `${deck.leader.name || 'Shared'} Deck`,
-            author: 'Shared Link',
-          },
-          leader: { id: deck.leader.id, count: 1 },
-          base: { id: deck.base.id, count: 1 },
-          deck: deck.main.map((c) => ({ id: c.id, count: c.count })),
-          sideboard: deck.side.map((c) => ({ id: c.id, count: c.count })),
-        });
+        showDeck(toSharedDeckSource(deck));
         setImportUrl('');
         setAiAnalysis(null);
         setAiSource(null);
@@ -258,8 +300,7 @@ export default function DeckGrader() {
         throw new Error('No cards found in the imported deck payload.');
       }
 
-      setSelectedPreset('');
-      setSelectedMetaDeck({ ...data, _source: 'swudb' });
+      showDeck({ ...data, _source: 'swudb' });
       setImportUrl('');
       setAiAnalysis(null);
       setAiSource(null);
