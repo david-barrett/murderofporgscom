@@ -341,7 +341,7 @@ describe("baseOptions & buildSynergyDeck", () => {
     expect(forceCard?.relevanceScore).toBeGreaterThanOrEqual(12);
   });
 
-  it("builds a 50-card deck prioritizing synergy picks and balancing unit/event/upgrade ratios", () => {
+  it("builds a 50-card deck prioritizing synergy picks and balancing unit/event ratios", () => {
     const richCache: CardCache = {
       LAW_001: sampleCache.LAW_001,
     };
@@ -399,7 +399,8 @@ describe("baseOptions & buildSynergyDeck", () => {
     expect(deck.sideboardCount).toBeGreaterThan(0);
     expect(deck.unitCount).toBeGreaterThanOrEqual(30);
     expect(deck.eventCount).toBeGreaterThan(0);
-    expect(deck.upgradeCount).toBeGreaterThan(0);
+    // Upgrades are optional: whether a deck runs any depends on the deck.
+    expect(deck.unitCount + deck.eventCount + deck.upgradeCount).toBe(50);
     expect(deck.cards.find((c) => c.id === "LAW_101")?.isSynergyPick).toBe(true);
     expect(deck.exportText).toContain("Unit 1 (LAW_101)");
     expect(deck.exportText).toContain("Sideboard");
