@@ -19,7 +19,9 @@ export function useDeckAddress(onChange: (token: string | null) => void) {
     editOthers?: (params: URLSearchParams) => void
   ) => {
     shownToken.current = token;
-    if (token === urlToken && !editOthers) return;
+    // Read the address itself: a reply can arrive after the last render this function saw
+    const current = new URLSearchParams(window.location.search).get("d");
+    if (token === current && !editOthers) return;
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);

@@ -8,6 +8,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend 
 } from 'recharts';
 import { PageViewMetrics } from "../components/PageViewMetrics";
+import { TabBar } from "../components/TabBar";
 import { Seo } from '../components/Seo';
 import { CardPreviewModal, type CardPreviewState } from '../components/CardPreviewModal';
 import { DeckShareModal } from '../components/DeckShareModal';
@@ -978,33 +979,26 @@ const mainDeckPool = useMemo(
 
         {/* DETAILED TABS SECTION */}
         <div id="tabs-section" className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl overflow-hidden shadow-2xl">
-          <div className="flex border-b border-slate-800/80 bg-slate-950/80 overflow-x-auto">
-            {[
+          <TabBar
+            name="grader"
+            label="Deck analysis"
+            tabs={[
               { id: 'overview', label: 'Curve Visualizer', icon: BarChart3 },
               { id: 'matchup', label: 'Meta Matchup Strategy', icon: TrendingUp },
               { id: 'sideboard', label: 'Sideboard Swap Guide', icon: ArrowRightLeft },
               { id: 'hand', label: 'Hand Draw Visualizer', icon: Shuffle },
               { id: 'ai', label: 'AI Tactical Coach', icon: Sparkles }
-            ].map(tab => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center space-x-2.5 px-6 py-4 text-xs font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
-                    activeTab === tab.id
-                      ? 'border-cyan-500 text-cyan-400 bg-slate-900/90 shadow-sm'
-                      : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+            ]}
+            active={activeTab}
+            onSelect={setActiveTab}
+          />
 
-          <div className="p-6 md:p-8">
+          <div
+            role="tabpanel"
+            id={`grader-panel-${activeTab}`}
+            aria-labelledby={`grader-tab-${activeTab}`}
+            className="p-6 md:p-8"
+          >
             {activeTab === 'overview' && (
               <div className="space-y-5">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">

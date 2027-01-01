@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -23,6 +23,7 @@ import { DeckShareModal } from "../components/DeckShareModal";
 import { DeckGallery } from "../components/DeckGallery";
 import { AiFeedback } from "../components/AiFeedback";
 import { PageViewMetrics } from "../components/PageViewMetrics";
+import { TabBar } from "../components/TabBar";
 import { ASPECT_CONFIG } from "../lib/consts";
 import { useDeckAddress } from "../lib/useDeckAddress";
 import {
@@ -125,7 +126,7 @@ export default function SynergyFinderPage() {
     () => sets[sets.length - 1]?.code ?? "HMW"
   );
 
-  const [isLoading, setIsLoading] = useState(false);
+  const [busy, setBusy] = useState<"search" | "build" | null>(null);
   const [source, setSource] = useState<"gemini" | "heuristic" | null>(null);
   const [traceId, setTraceId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -134,6 +135,10 @@ export default function SynergyFinderPage() {
   const [built, setBuilt] = useState<BuiltDeckView | null>(null);
   const builtDeck = built?.result;
   const shareableBuiltDeck = built?.deck;
+  const [tab, setTab] = useState<"cards" | "deck">("cards");
+  // A new object each time the page should scroll to the results
+  const [reveal, setReveal] = useState<{ always: boolean } | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const [copiedDeck, setCopiedDeck] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [previewCard, setPreviewCard] = useState<CardPreviewState | null>(null);
@@ -147,9 +152,20 @@ export default function SynergyFinderPage() {
     else if (built?.token) updateAddress(built.token);
   });
 
+  useEffect(() => {
+    if (!reveal || !resultsRef.current) return;
+    // The header stays at the top of the screen and would cover the tabs
+    const headerHeight = document.querySelector(".site-header")?.clientHeight ?? 0;
+    const { top } = resultsRef.current.getBoundingClientRect();
+    const inView = top >= headerHeight && top < window.innerHeight / 2;
+    if (inView && !reveal.always) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollBy({ top: top - headerHeight - 12, behavior: calm ? "auto" : "smooth" });
+  }, [reveal]);
+
   const clearScreen = () => {
     searchRun.current++;
-    setIsLoading(false);
+    setBusy(null);
     setResult(null);
     setSource(null);
     setErrorMsg(null);
@@ -185,6 +201,7 @@ export default function SynergyFinderPage() {
       setBaseTrait("");
       setBasePlanet("");
       setBuilt({ result: describeLinkedDeck(deck, META_STATS), deck, token });
+      setTab("deck");
     } catch (err) {
       console.warn("Could not open the deck link:", err);
       setLinkError(new InvalidDeckLinkError().message);
@@ -238,11 +255,23 @@ export default function SynergyFinderPage() {
     });
   }, [selectedLeader, baseAspect, allowSplash, baseTrait, effectiveBasePlanet, useForce, format, selectedSet]);
 
-  const handleFindSynergies = async () => {
+  /** Ask for synergy cards and, with `thenBuild`, go straight on to a deck made from them. */
+  const findSynergies = async (thenBuild: boolean) => {
     if (!selectedLeader) return;
     clearResults();
-    setIsLoading(true);
+    setBusy(thenBuild ? "build" : "search");
     const run = searchRun.current;
+    const showAnswer = (analysis: SynergyAnalysisResult, from: "gemini" | "heuristic") => {
+      setResult(analysis);
+      setSource(from);
+      setBusy(null);
+      if (thenBuild) {
+        buildDeck(analysis, from);
+      } else {
+        setTab("cards");
+        setReveal({ always: false });
+      }
+    };
 
     try {
       const res = await fetch("/api/synergy", {
@@ -264,10 +293,8 @@ export default function SynergyFinderPage() {
       const data = await res.json().catch(() => ({}));
       if (run !== searchRun.current) return;
       if (res.ok && data.success && data.analysis) {
-        setResult(data.analysis as SynergyAnalysisResult);
-        setSource("gemini");
         setTraceId(data.traceId ?? null);
-        setIsLoading(false);
+        showAnswer(data.analysis as SynergyAnalysisResult, "gemini");
         return;
       }
 
@@ -282,7 +309,7 @@ export default function SynergyFinderPage() {
     }
 
     // Fallback to deterministic keyword/trait synergy engine
-    setResult(
+    showAnswer(
       buildHeuristicSynergies({
         leader: selectedLeader,
         baseAspect,
@@ -290,21 +317,26 @@ export default function SynergyFinderPage() {
         selectedSet,
         candidates: legalPool,
         metaStats: META_STATS,
-      })
+      }),
+      "heuristic"
     );
-    setSource("heuristic");
-    setIsLoading(false);
   };
 
   const handleBuildDeck = () => {
-    if (!result || !selectedLeader) return;
+    // Results are cleared when an option changes, so any on screen fit the options
+    if (result && source) buildDeck(result, source);
+    else void findSynergies(true);
+  };
+
+  const buildDeck = (analysis: SynergyAnalysisResult, from: "gemini" | "heuristic") => {
+    if (!selectedLeader) return;
     const deckResult = buildSynergyDeck({
-      recommendedCards: result.recommendedCards,
+      recommendedCards: analysis.recommendedCards,
       legalPool,
       leader: selectedLeader,
       leaderAspects: selectedLeader.aspects,
       baseAspect,
-      recommendedBaseColor: result.recommendedBaseColor,
+      recommendedBaseColor: analysis.recommendedBaseColor,
       metaStats: META_STATS,
       allowSplash,
     });
@@ -328,10 +360,12 @@ export default function SynergyFinderPage() {
       },
       CACHE
     );
-    if (source === "gemini") deck.builtByAi = true;
+    if (from === "gemini") deck.builtByAi = true;
     const view = createDeckView(deckResult, deck);
     setBuilt(view);
     updateAddress(view.token);
+    setTab("deck");
+    setReveal({ always: true });
   };
 
   return (
@@ -602,12 +636,21 @@ export default function SynergyFinderPage() {
 
             <button
               type="button"
-              onClick={handleFindSynergies}
-              disabled={isLoading || !selectedLeader}
+              onClick={() => findSynergies(false)}
+              disabled={busy !== null || !selectedLeader}
               className="w-full py-3 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/30 transition-all text-xs tracking-wide cursor-pointer"
             >
-              <Cpu size={16} className={isLoading ? "animate-spin" : ""} />
-              {isLoading ? "Scanning Synergies..." : "Find Synergizing Cards"}
+              <Cpu size={16} className={busy === "search" ? "animate-spin" : ""} />
+              {busy === "search" ? "Scanning Synergies..." : "Find Synergizing Cards"}
+            </button>
+            <button
+              type="button"
+              onClick={handleBuildDeck}
+              disabled={busy !== null || !selectedLeader}
+              className="w-full -mt-2 py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-100 font-bold rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition text-xs tracking-wide cursor-pointer"
+            >
+              <Hammer size={16} className={busy === "build" ? "animate-pulse" : ""} />
+              {busy === "build" ? "Building Deck..." : "Build Deck"}
             </button>
           </div>
 
@@ -731,236 +774,290 @@ export default function SynergyFinderPage() {
           </div>
         </div>
 
-        {/* RESULTS SECTION */}
-        {errorMsg && (
-          <div className="bg-red-950/60 border border-red-800/80 rounded-xl p-3.5 text-xs text-red-200 flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold text-red-300 block">
-                AI Synergy Lookup Error (fell back to Heuristic Synergy Scan):
-              </span>
-              <span className="font-mono text-[11px]">{errorMsg}</span>
-            </div>
-          </div>
-        )}
+        {/* RESULTS: both panels stay mounted, so switching tabs keeps ratings and the comments switch */}
+        {(result || builtDeck) && (
+          // A full screen high, so the page doesn't shift when switching to a short tab
+          <div ref={resultsRef} className="min-h-screen">
+            <section
+              className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl overflow-hidden shadow-xl"
+            >
+              <TabBar
+                name="synergy"
+                label="Results"
+                tabs={[
+                  { id: "cards", label: "Synergy Cards", icon: Sparkles },
+                  { id: "deck", label: "Built Deck", icon: Hammer },
+                ]}
+                active={tab}
+                onSelect={setTab}
+              />
 
-        {result && (
-          <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-cyan-400" /> Recommended Synergy Package
-                </h3>
-                {result.recommendedBaseColor && (
-                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 font-semibold">
-                    Base: {result.recommendedBaseColor}
-                  </span>
-                )}
-                {source === "gemini" ? (
-                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-semibold">
-                    Powered by Gemini Edge LLM
-                  </span>
-                ) : (
-                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-800 font-semibold">
-                    Heuristic Synergy Engine
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={handleBuildDeck}
-                className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-md cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <Hammer size={14} />
-                Build 50-Card Deck
-              </button>
-            </div>
-
-            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950/80 border border-slate-800/80 rounded-xl p-4">
-              {result.strategy}
-            </p>
-
-            {result.synergyThemes.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {result.synergyThemes.map((t, idx) => (
-                  <div
-                    key={idx}
-                    className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-4 space-y-1"
-                  >
-                    <h4 className="text-xs font-bold text-cyan-400">{t.theme}</h4>
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      {t.explanation}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {result.recommendedCards.map((rec, idx) => {
-                const cached = findCardData(rec.id || rec.name, CACHE); 
-                const imgUrl = getCardImageUrl(cached, { id: rec.id });
-                return (
-                  <div
-                    key={`${rec.id}-${idx}`}
-                    className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3 flex gap-3 hover:border-cyan-500/60 transition"
-                  >
-                    <div
-                      onClick={() =>
-                        imgUrl &&
-                        setPreviewCard({
-                          name: rec.name,
-                          url: imgUrl,
-                          orientation: "vertical",
-                        })
-                      }
-                      className="w-20 shrink-0 aspect-[5/7] rounded-lg overflow-hidden bg-slate-900 border border-slate-800 cursor-pointer"
-                    >
-                      {imgUrl ? (
-                        <img
-                          src={imgUrl}
-                          alt={rec.name}
-                          loading="lazy"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center p-1 text-[10px] text-slate-500 text-center">
-                          {rec.name}
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <h5 className="text-xs font-bold text-slate-100 truncate">
-                          {rec.name}
-                        </h5>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-950/80 text-cyan-300 border border-cyan-800/60 font-semibold">
-                          {rec.role}
-                        </span>
-                      </div>
-                      {cached && (
-                        <p className="text-[10px] text-slate-400">
-                          {cached.type} · {cached.cost ?? 0}c
-                          {Array.isArray(cached.aspects) && cached.aspects.length > 0
-                            ? ` · ${cached.aspects.join(" / ")}`
-                            : ""} · {cached.set}
-                        </p>
-                      )}
-                      <p className="text-[11px] text-slate-300 leading-relaxed">
-                        {rec.reason}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {source === "gemini" && traceId && (
-              <AiFeedback key={traceId} traceId={traceId} />
-            )}
-          </section>
-        )}
-
-        {builtDeck && (
-          <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
-                  <Hammer className="w-4 h-4 text-emerald-400" /> Built Deck ({builtDeck.totalCards} cards)
-                </h3>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-                  {shareableBuiltDeck?.base.name && (
-                    <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
-                      Base: <strong className="text-slate-100">{shareableBuiltDeck.base.name}</strong>
+              {errorMsg && (
+                <div className="bg-red-950/60 border border-red-800/80 rounded-xl m-4 sm:m-6 mb-0 sm:mb-0 p-3.5 text-xs text-red-200 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold text-red-300 block">
+                      AI Synergy Lookup Error (fell back to Heuristic Synergy Scan):
                     </span>
-                  )}
-                  {builtDeck.chosenBaseColor && (
-                    <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-800/60 text-cyan-300 font-semibold">
-                      Base Color: {builtDeck.chosenBaseColor}
-                    </span>
-                  )}
-                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
-                    Units: <strong className="text-cyan-400">{builtDeck.unitCount}</strong>
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
-                    Events: <strong className="text-amber-400">{builtDeck.eventCount}</strong>
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
-                    Upgrades: <strong className="text-purple-400">{builtDeck.upgradeCount}</strong>
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
-                    Curve:{" "}
-                    {Object.entries(builtDeck.curve)
-                      .map(([k, v]) => `${k}c:${v}`)
-                      .join(" · ")}
-                  </span>
+                    <span className="font-mono text-[11px]">{errorMsg}</span>
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard?.writeText(builtDeck.exportText);
-                    setCopiedDeck(true);
-                    setTimeout(() => setCopiedDeck(false), 2000);
-                  }}
-                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-xl text-xs border border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                  {copiedDeck ? "Copied!" : "Copy Decklist"}
-                </button>
-                {graderLink && (
-                  <Link
-                    to={graderLink}
-                    className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition inline-flex items-center gap-1.5"
-                  >
-                    <Sparkles size={14} />
-                    Grade This Deck
-                  </Link>
-                )}
-                {shareableBuiltDeck && (
-                  <button
-                    type="button"
-                    onClick={() => setShowShareModal(true)}
-                    className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <Share2 size={14} />
-                    Share / Image
-                  </button>
-                )}
-              </div>
-            </div>
+              )}
 
-            {shareableBuiltDeck && (
-              <DeckGallery
-                leader={{
-                  name: shareableBuiltDeck.leader.name,
-                  frontUrl: getCardImageUrl(shareableBuiltDeck.leader),
-                  backUrl: getLeaderBackImageUrl(shareableBuiltDeck.leader),
-                }}
-                base={{
-                  name: shareableBuiltDeck.base.name || "Base",
-                  frontUrl: getCardImageUrl(shareableBuiltDeck.base),
-                }}
-                main={shareableBuiltDeck.main}
-                side={shareableBuiltDeck.side}
-                comments={builtDeck.cardComments}
-                onPreview={setPreviewCard}
-              />
-            )}
-            {source === "gemini" && traceId && (
-              <AiFeedback
-                key={`${traceId}-deck`}
-                traceId={traceId}
-                builtDeck={[
-                  `Leader: ${selectedLeader?.name} (${selectedLeader?.id})`,
-                  `Base: ${shareableBuiltDeck?.base.name || "Any"} (${shareableBuiltDeck?.base.id || "none"})`,
-                  "",
-                  builtDeck.exportText,
-                ].join("\n")}
-              />
-            )}
-          </section>
+              <div
+                role="tabpanel"
+                id="synergy-panel-cards"
+                aria-labelledby="synergy-tab-cards"
+                hidden={tab !== "cards"}
+                className="p-4 sm:p-6"
+              >
+                {result ? (
+                  <div className="space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-cyan-400" /> Recommended Synergy Package
+                        </h3>
+                        {result.recommendedBaseColor && (
+                          <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 font-semibold">
+                            Base: {result.recommendedBaseColor}
+                          </span>
+                        )}
+                        {source === "gemini" ? (
+                          <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-semibold">
+                            Powered by Gemini Edge LLM
+                          </span>
+                        ) : (
+                          <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-800 font-semibold">
+                            Heuristic Synergy Engine
+                          </span>
+                        )}
+                      </div>
+                      {!built && (
+                        <button
+                          type="button"
+                          onClick={handleBuildDeck}
+                          className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-md cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <Hammer size={14} />
+                          Build 50-Card Deck
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950/80 border border-slate-800/80 rounded-xl p-4">
+                      {result.strategy}
+                    </p>
+
+                    {result.synergyThemes.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {result.synergyThemes.map((t, idx) => (
+                          <div
+                            key={idx}
+                            className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-4 space-y-1"
+                          >
+                            <h4 className="text-xs font-bold text-cyan-400">{t.theme}</h4>
+                            <p className="text-xs text-slate-300 leading-relaxed">
+                              {t.explanation}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {result.recommendedCards.map((rec, idx) => {
+                        const cached = findCardData(rec.id || rec.name, CACHE); 
+                        const imgUrl = getCardImageUrl(cached, { id: rec.id });
+                        return (
+                          <div
+                            key={`${rec.id}-${idx}`}
+                            className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-3 flex gap-3 hover:border-cyan-500/60 transition"
+                          >
+                            <div
+                              onClick={() =>
+                                imgUrl &&
+                                setPreviewCard({
+                                  name: rec.name,
+                                  url: imgUrl,
+                                  orientation: "vertical",
+                                })
+                              }
+                              className="w-20 shrink-0 aspect-[5/7] rounded-lg overflow-hidden bg-slate-900 border border-slate-800 cursor-pointer"
+                            >
+                              {imgUrl ? (
+                                <img
+                                  src={imgUrl}
+                                  alt={rec.name}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center p-1 text-[10px] text-slate-500 text-center">
+                                  {rec.name}
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <h5 className="text-xs font-bold text-slate-100 truncate">
+                                  {rec.name}
+                                </h5>
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-950/80 text-cyan-300 border border-cyan-800/60 font-semibold">
+                                  {rec.role}
+                                </span>
+                              </div>
+                              {cached && (
+                                <p className="text-[10px] text-slate-400">
+                                  {cached.type} · {cached.cost ?? 0}c
+                                  {Array.isArray(cached.aspects) && cached.aspects.length > 0
+                                    ? ` · ${cached.aspects.join(" / ")}`
+                                    : ""} · {cached.set}
+                                </p>
+                              )}
+                              <p className="text-[11px] text-slate-300 leading-relaxed">
+                                {rec.reason}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {source === "gemini" && traceId && (
+                      <AiFeedback key={traceId} traceId={traceId} />
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">
+                    This deck was opened from a link. Press "Find Synergizing Cards" to see cards for its leader.
+                  </p>
+                )}
+              </div>
+
+              <div
+                role="tabpanel"
+                id="synergy-panel-deck"
+                aria-labelledby="synergy-tab-deck"
+                hidden={tab !== "deck"}
+                className="p-4 sm:p-6"
+              >
+                {builtDeck ? (
+                  <div className="space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                          <Hammer className="w-4 h-4 text-emerald-400" /> Built Deck ({builtDeck.totalCards} cards)
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                          {shareableBuiltDeck?.base.name && (
+                            <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                              Base: <strong className="text-slate-100">{shareableBuiltDeck.base.name}</strong>
+                            </span>
+                          )}
+                          {builtDeck.chosenBaseColor && (
+                            <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-800/60 text-cyan-300 font-semibold">
+                              Base Color: {builtDeck.chosenBaseColor}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                            Units: <strong className="text-cyan-400">{builtDeck.unitCount}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                            Events: <strong className="text-amber-400">{builtDeck.eventCount}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                            Upgrades: <strong className="text-purple-400">{builtDeck.upgradeCount}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
+                            Curve:{" "}
+                            {Object.entries(builtDeck.curve)
+                              .map(([k, v]) => `${k}c:${v}`)
+                              .join(" · ")}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard?.writeText(builtDeck.exportText);
+                            setCopiedDeck(true);
+                            setTimeout(() => setCopiedDeck(false), 2000);
+                          }}
+                          className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-xl text-xs border border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                          {copiedDeck ? "Copied!" : "Copy Decklist"}
+                        </button>
+                        {graderLink && (
+                          <Link
+                            to={graderLink}
+                            className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition inline-flex items-center gap-1.5"
+                          >
+                            <Sparkles size={14} />
+                            Grade This Deck
+                          </Link>
+                        )}
+                        {shareableBuiltDeck && (
+                          <button
+                            type="button"
+                            onClick={() => setShowShareModal(true)}
+                            className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5"
+                          >
+                            <Share2 size={14} />
+                            Share / Image
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {shareableBuiltDeck && (
+                      <DeckGallery
+                        leader={{
+                          name: shareableBuiltDeck.leader.name,
+                          frontUrl: getCardImageUrl(shareableBuiltDeck.leader),
+                          backUrl: getLeaderBackImageUrl(shareableBuiltDeck.leader),
+                        }}
+                        base={{
+                          name: shareableBuiltDeck.base.name || "Base",
+                          frontUrl: getCardImageUrl(shareableBuiltDeck.base),
+                        }}
+                        main={shareableBuiltDeck.main}
+                        side={shareableBuiltDeck.side}
+                        comments={builtDeck.cardComments}
+                        onPreview={setPreviewCard}
+                      />
+                    )}
+                    {source === "gemini" && traceId && (
+                      <AiFeedback
+                        key={`${traceId}-deck`}
+                        traceId={traceId}
+                        builtDeck={[
+                          `Leader: ${selectedLeader?.name} (${selectedLeader?.id})`,
+                          `Base: ${shareableBuiltDeck?.base.name || "Any"} (${shareableBuiltDeck?.base.id || "none"})`,
+                          "",
+                          builtDeck.exportText,
+                        ].join("\n")}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-slate-400">No deck yet. Build one from the synergy cards.</p>
+                    <button
+                      type="button"
+                      onClick={handleBuildDeck}
+                      className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-md cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Hammer size={14} />
+                      Build 50-Card Deck
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
         )}
 
         <CardPreviewModal
