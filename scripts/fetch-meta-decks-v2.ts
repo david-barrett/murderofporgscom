@@ -64,7 +64,7 @@ async function fetchMetaDecks() {
     }
     saved[`metaDeck_${Object.keys(saved).length + 1}`] = {
       metadata: {
-        name: `${leaderName} (Meta)`,
+        name: leaderName,
         author: deck.player?.name || 'Tournament Top 8',
         record: deck.matchRecord ?? '',
         standing: deck.standing ?? null,

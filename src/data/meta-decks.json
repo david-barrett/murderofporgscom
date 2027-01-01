@@ -1,7 +1,7 @@
 {
   "metaDeck_1": {
     "metadata": {
-      "name": "Doctor Hemlock (Meta)",
+      "name": "Doctor Hemlock",
       "author": "sgk",
       "winRate": "58%"
     },
@@ -387,7 +387,7 @@
   },
   "metaDeck_2": {
     "metadata": {
-      "name": "Darth Maul (Meta)",
+      "name": "Darth Maul",
       "author": "Lincoln Gandy",
       "winRate": "58%"
     },
@@ -411,7 +411,7 @@
   },
   "metaDeck_3": {
     "metadata": {
-      "name": "Lando Calrissian (Meta)",
+      "name": "Lando Calrissian",
       "author": "Sam Gandy",
       "winRate": "58%"
     },
@@ -435,7 +435,7 @@
   },
   "metaDeck_4": {
     "metadata": {
-      "name": "Lando Calrissian (Meta)",
+      "name": "Lando Calrissian",
       "author": "dkmccracken",
       "winRate": "58%"
     },
@@ -857,7 +857,7 @@
   },
   "metaDeck_5": {
     "metadata": {
-      "name": "Lando Calrissian (Meta)",
+      "name": "Lando Calrissian",
       "author": "davegandy",
       "winRate": "58%"
     },

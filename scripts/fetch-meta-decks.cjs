@@ -92,7 +92,7 @@ async function fetchAndGenerateMetaDecks() {
 
       curatedMetaDecks[key] = {
         metadata: {
-          name: `${deck.leaderName ? deck.leaderName.split('|')[0].trim() : 'Competitive'} (${deck.archetype || 'Meta'})`,
+          name: `${deck.leaderName ? deck.leaderName.split('|')[0].trim() : 'Competitive'}${deck.archetype ? ` (${deck.archetype})` : ''}`,
           author: deck.player?.name || "Tournament Top 8",
           winRate: "58%"
         },
