@@ -12,6 +12,7 @@ import { PageViewMetrics } from "../components/PageViewMetrics";
 import { Seo } from '../components/Seo';
 import { CardPreviewModal, type CardPreviewState } from '../components/CardPreviewModal';
 import { DeckShareModal } from '../components/DeckShareModal';
+import { DeckGallery } from '../components/DeckGallery';
 import { AiFeedback } from '../components/AiFeedback';
 import { decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
@@ -30,7 +31,6 @@ import {
   getMaxMulligans,
   parseMetaDeck,
   parseSWUDBDeck,
-  sortMainDeckCards,
 } from '../../lib/decks';
 import {
   type AiCoachAnalysis,
@@ -293,7 +293,6 @@ export default function DeckGrader() {
 
   // Card image hover/lightbox preview state
   const [previewCard, setPreviewCard] = useState<CardPreviewState | null>(null);
-  const [galleryView, setGalleryView] = useState<'main' | 'side'>('main');
 
   const handleSelectPreset = (key: string) => {
     const preset = metaDecks[key];
@@ -499,7 +498,6 @@ const mainDeckPool = useMemo(
     setAiAnalysis(null);
     setAiSource(null);
     setAiError(null);
-    setGalleryView('main');
     setHandSize(defaultHandSize);
     setOpeningHand(drawCards(mainDeckPool, defaultHandSize));
     setMulliganCount(0);
@@ -988,163 +986,17 @@ const mainDeckPool = useMemo(
           </div>
         </div>
 
-        {/* CARD GALLERY — Leader, Base, and Main/Sideboard cards with lazy art and lightbox click */}
-        {(leaderFrontUrl || baseFrontUrl || analysis.parsedCards.length > 0 || resolvedSideCards.length > 0) && (() => {
-          const activeGalleryView =
-            galleryView === 'side' && resolvedSideCards.length > 0 ? 'side' : 'main';
-          const galleryCards = sortMainDeckCards(
-            activeGalleryView === 'side' ? resolvedSideCards : analysis.parsedCards
-          );
-
-          return (
-            <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-6 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-cyan-400" /> Deck Visual Gallery ({galleryCards.length} unique cards)
-                  </h3>
-                  {resolvedSideCards.length > 0 && (
-                    <div className="inline-flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 text-[11px] font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setGalleryView('main')}
-                        className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                          activeGalleryView === 'main'
-                            ? 'bg-cyan-600 text-slate-950 font-bold shadow-sm'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Main Deck ({analysis.parsedCards.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGalleryView('side')}
-                        className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                          activeGalleryView === 'side'
-                            ? 'bg-cyan-600 text-slate-950 font-bold shadow-sm'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Sideboard ({resolvedSideCards.length})
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <span className="text-[11px] text-slate-400 italic">Click any card to preview full art</span>
-              </div>
-
-              {(leaderFrontUrl || baseFrontUrl) && (
-                <div className="flex flex-wrap items-end gap-3 pb-4 border-b border-slate-800/80">
-                  {leaderFrontUrl && (
-                    <div
-                      onClick={() =>
-                        setPreviewCard({
-                          name: leaderName,
-                          url: leaderFrontUrl,
-                          orientation: 'horizontal',
-                          backUrl: leaderBackUrl,
-                          initialSide: 'front',
-                        })
-                      }
-                      className="group relative h-36 sm:h-44 aspect-[7/5] bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden hover:border-cyan-500/70 hover:scale-[1.02] transition-all cursor-pointer shadow-md"
-                    >
-                      <img
-                        src={leaderFrontUrl}
-                        alt={`${leaderName} (Leader Front)`}
-                        loading="lazy"
-                        className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
-                      />
-                      <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent p-2.5 pt-6">
-                        <p className="text-[11px] font-semibold text-slate-100 leading-tight truncate">{leaderName}</p>
-                        <span className="text-[10px] font-semibold text-amber-400">Leader · Front</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {leaderBackUrl && leaderFrontUrl && (
-                    <div
-                      onClick={() =>
-                        setPreviewCard({
-                          name: leaderName,
-                          url: leaderFrontUrl,
-                          orientation: 'horizontal',
-                          backUrl: leaderBackUrl,
-                          initialSide: 'back',
-                        })
-                      }
-                      className="group relative h-36 sm:h-44 aspect-[5/7] bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden hover:border-amber-500/70 hover:scale-[1.02] transition-all cursor-pointer shadow-md"
-                    >
-                      <img
-                        src={leaderBackUrl}
-                        alt={`${leaderName} (Leader Back)`}
-                        loading="lazy"
-                        className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
-                      />
-                      <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent p-2.5 pt-6">
-                        <p className="text-[11px] font-semibold text-slate-100 leading-tight truncate">{leaderName}</p>
-                        <span className="text-[10px] font-semibold text-amber-400">Leader · Back</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {baseFrontUrl && (
-                    <div
-                      onClick={() =>
-                        setPreviewCard({
-                          name: baseName,
-                          url: baseFrontUrl,
-                          orientation: 'horizontal',
-                        })
-                      }
-                      className="group relative h-36 sm:h-44 aspect-[7/5] bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden hover:border-cyan-500/70 hover:scale-[1.02] transition-all cursor-pointer shadow-md"
-                    >
-                      <img
-                        src={baseFrontUrl}
-                        alt={baseName}
-                        loading="lazy"
-                        className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
-                      />
-                      <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent p-2.5 pt-6">
-                        <p className="text-[11px] font-semibold text-slate-100 leading-tight truncate">{baseName}</p>
-                        <span className="text-[10px] font-semibold text-cyan-400">Base · {baseHp} HP</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                {galleryCards.map((card, idx) => (
-                  <div
-                    key={`${activeGalleryView}-${card.id || card.name}-${idx}`}
-                    onClick={() => card.imageUrl && setPreviewCard({ name: card.name, url: card.imageUrl })}
-                    className="group relative bg-slate-950/90 border border-slate-800/90 rounded-xl overflow-hidden hover:border-cyan-500/70 hover:scale-[1.02] transition-all cursor-pointer shadow-md"
-                  >
-                    {card.imageUrl ? (
-                      <img
-                        src={card.imageUrl}
-                        alt={card.name}
-                        loading="lazy"
-                        className="w-full aspect-[5/7] object-cover opacity-90 group-hover:opacity-100 transition-opacity"
-                      />
-                    ) : (
-                      <div className="w-full aspect-[5/7] bg-slate-900 flex items-center justify-center p-2">
-                        <span className="text-[10px] text-slate-400 text-center font-medium">{card.name}</span>
-                      </div>
-                    )}
-                    <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent p-2.5 pt-6">
-                      <p className="text-[11px] font-semibold text-slate-100 leading-tight truncate">{card.name}</p>
-                      <div className="flex items-center justify-between mt-1">
-                        <span className="text-[10px] text-slate-400">{formatCardTypeLabel(card.type)} · {card.cost}c</span>
-                        <span className="text-[10px] font-bold text-cyan-400 bg-cyan-950/80 px-1.5 py-0.2 rounded border border-cyan-800/60">×{card.count}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          );
-        })()}
+        {/* DECK VIEW: same layout as the shared deck image */}
+        <section className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl">
+          <DeckGallery
+            leader={{ name: leaderName, frontUrl: leaderFrontUrl, backUrl: leaderBackUrl }}
+            base={{ name: baseName, frontUrl: baseFrontUrl }}
+            main={analysis.parsedCards}
+            side={resolvedSideCards}
+            comments={aiAnalysis?.cardComments}
+            onPreview={setPreviewCard}
+          />
+        </section>
 
         {/* DETAILED TABS SECTION */}
         <div id="tabs-section" className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl overflow-hidden shadow-2xl">

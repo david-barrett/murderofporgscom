@@ -20,12 +20,14 @@ import {
   type CardPreviewState,
 } from "../components/CardPreviewModal";
 import { DeckShareModal } from "../components/DeckShareModal";
+import { DeckGallery } from "../components/DeckGallery";
 import { AiFeedback } from "../components/AiFeedback";
 import { ASPECT_CONFIG } from "../lib/consts";
 import {
   type CardCache,
   type Deck,
   getCardImageUrl,
+  getLeaderBackImageUrl,
   parseSWUDBDeck,
 } from "../../lib/decks";
 import {
@@ -860,74 +862,22 @@ export default function SynergyFinderPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {builtDeck.cards.map((card) => (
-                <div
-                  key={card.id}
-                  onClick={() =>
-                    card.imageUrl &&
-                    setPreviewCard({
-                      name: card.name,
-                      url: card.imageUrl,
-                      orientation: "vertical",
-                    })
-                  }
-                  className="bg-slate-950/90 border border-slate-800/90 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs hover:border-cyan-500/60 transition cursor-pointer"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-bold text-cyan-400 shrink-0">
-                      {card.count}×
-                    </span>
-                    <span className="font-semibold text-slate-100 truncate">
-                      {card.name}
-                    </span>
-                    {card.isSynergyPick && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60 shrink-0">
-                        Synergy
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[10px] text-slate-400 shrink-0">
-                    {card.cost}c · {card.type} · {card.set} 
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {builtDeck.sideboard.length > 0 && (
-              <div className="pt-4 border-t border-slate-800/80 space-y-3">
-                <h4 className="text-xs font-bold text-purple-300 uppercase tracking-wider">
-                  Suggested Sideboard ({builtDeck.sideboardCount} cards)
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {builtDeck.sideboard.map((card) => (
-                    <div
-                      key={`sb-${card.id}`}
-                      onClick={() =>
-                        card.imageUrl &&
-                        setPreviewCard({
-                          name: card.name,
-                          url: card.imageUrl,
-                          orientation: "vertical",
-                        })
-                      }
-                      className="bg-slate-950/90 border border-purple-900/40 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs hover:border-purple-500/60 transition cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-bold text-purple-400 shrink-0">
-                          {card.count}×
-                        </span>
-                        <span className="font-semibold text-slate-100 truncate">
-                          {card.name}
-                        </span>
-                      </div>
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        {card.cost}c · {card.type}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+            {shareableBuiltDeck && (
+              <DeckGallery
+                leader={{
+                  name: shareableBuiltDeck.leader.name,
+                  frontUrl: getCardImageUrl(shareableBuiltDeck.leader),
+                  backUrl: getLeaderBackImageUrl(shareableBuiltDeck.leader),
+                }}
+                base={{
+                  name: shareableBuiltDeck.base.name || "Base",
+                  frontUrl: getCardImageUrl(shareableBuiltDeck.base),
+                }}
+                main={shareableBuiltDeck.main}
+                side={shareableBuiltDeck.side}
+                comments={builtDeck.cardComments}
+                onPreview={setPreviewCard}
+              />
             )}
           </section>
         )}

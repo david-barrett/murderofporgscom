@@ -6,10 +6,10 @@ import { type CardCache, type Deck } from "../../lib/decks";
 import { decodeDeckLinkToken } from "../../lib/deckProto";
 import {
   type DeckImages,
-  PHONE_MAX_WIDTH,
   renderDeckImages,
   revokeDeckImages,
 } from "../../lib/deckImage";
+import { PHONE_MAX_WIDTH } from "../../lib/deckLayout";
 import mopAltLogo from "../../../content/blog/assets/mop_alt_logo.jpeg";
 import cardCache from "../../data/card-cache.json";
 

@@ -1,11 +1,16 @@
 import {
   type Card,
   type Deck,
-  type DeckCard,
   getCardImageUrl,
   getLeaderBackImageUrl,
-  sortMainDeckCards,
 } from "./decks";
+import {
+  DECK_COLUMNS,
+  DECK_CONTENT_WIDTH,
+  LEADER_ROW,
+  PHONE_MAX_WIDTH,
+  buildDeckSections,
+} from "./deckLayout";
 import { createSeededRng } from "./deckProto";
 
 export interface RenderDeckImageOptions {
@@ -225,12 +230,11 @@ export async function renderDeckImageCanvas(
   const { deck, deckName, seed, logoUrl, layout = "wide" } = options;
   const isPhone = layout === "phone";
 
-  const sortedMain = sortMainDeckCards(deck.main);
-  const sortedSide = sortMainDeckCards(deck.side);
+  const sections = buildDeckSections(deck.main, deck.side);
 
-  const WIDTH = isPhone ? 792 : 1600;
   const PAD = isPhone ? 24 : 48;
-  const COLS = isPhone ? 4 : 8;
+  const WIDTH = DECK_CONTENT_WIDTH[layout] + PAD * 2;
+  const COLS = DECK_COLUMNS[layout];
   const TITLE_FONT = `800 ${isPhone ? 38 : 32}px system-ui, sans-serif`;
   const SUBTITLE_FONT = `500 ${isPhone ? 24 : 16}px system-ui, sans-serif`;
   const SECTION_FONT = `700 ${isPhone ? 22 : 14}px system-ui, sans-serif`;
@@ -241,22 +245,25 @@ export async function renderDeckImageCanvas(
   const STRIP_H = isPhone ? 34 : 28; // card count, above each card
   const CELL_H = STRIP_H + CARD_H;
 
-  const LEADER_H = 200;
-  const LEADER_FRONT_W = Math.round(LEADER_H * (7 / 5)); // 280
-  const LEADER_BACK_W = Math.round(LEADER_H * (5 / 7)); // 143
-  const BASE_W = LEADER_FRONT_W;
-
-  const mainRows = Math.max(1, Math.ceil(sortedMain.length / COLS));
-  const sideRows = sortedSide.length > 0 ? Math.ceil(sortedSide.length / COLS) : 0;
-
   const HEADER_H = isPhone ? 128 : 88;
-  const COMMAND_SECTION_H = 40 + LEADER_H + 32;
-  const MAIN_SECTION_H = 40 + mainRows * CELL_H + Math.max(0, mainRows - 1) * GAP + 32;
-  const SIDE_SECTION_H =
-    sideRows > 0 ? 40 + sideRows * CELL_H + Math.max(0, sideRows - 1) * GAP + 32 : 0;
-  const LAST_SECTION_GAP = 38; // no gap needed below the last section
+  const SECTION_TITLE_H = 34;
+  const SECTION_GAP = 38;
+  const sectionBodyH = (cardCount: number) => {
+    const rows = Math.max(1, Math.ceil(cardCount / COLS));
+    return rows * CELL_H + (rows - 1) * GAP;
+  };
 
-  const HEIGHT = PAD + HEADER_H + COMMAND_SECTION_H + MAIN_SECTION_H + SIDE_SECTION_H - LAST_SECTION_GAP + PAD;
+  // The leader row and each section have a title; gaps go between them only
+  const HEIGHT =
+    PAD +
+    HEADER_H +
+    SECTION_TITLE_H +
+    LEADER_ROW.height +
+    sections.reduce(
+      (sum, s) => sum + SECTION_GAP + SECTION_TITLE_H + sectionBodyH(s.cards.length),
+      0
+    ) +
+    PAD;
 
   const canvas = document.createElement("canvas");
   canvas.width = WIDTH;
@@ -275,26 +282,25 @@ export async function renderDeckImageCanvas(
   const baseFrontProxy = getProxiedCardImageUrl(deck.base, false);
   const baseFrontDirect = getCardImageUrl(deck.base);
 
-  const [leaderFrontImg, leaderBackImg, baseImg, logoImg, mainImgs, sideImgs] =
+  const [leaderFrontImg, leaderBackImg, baseImg, logoImg, sectionImgs] =
     await Promise.all([
       loadImageSafe(leaderFrontProxy, leaderFrontDirect),
       loadImageSafe(leaderBackProxy, leaderBackDirect),
       loadImageSafe(baseFrontProxy, baseFrontDirect),
       loadImageSafe(logoUrl),
       Promise.all(
-        sortedMain.map((c) =>
-          loadImageSafe(getProxiedCardImageUrl(c, false), c.imageUrl || getCardImageUrl(c))
-        )
-      ),
-      Promise.all(
-        sortedSide.map((c) =>
-          loadImageSafe(getProxiedCardImageUrl(c, false), c.imageUrl || getCardImageUrl(c))
+        sections.map((section) =>
+          Promise.all(
+            section.cards.map(({ card }) =>
+              loadImageSafe(
+                getProxiedCardImageUrl(card, false),
+                card.imageUrl || getCardImageUrl(card)
+              )
+            )
+          )
         )
       ),
     ]);
-
-  const totalMain = sortedMain.reduce((s, c) => s + (c.count || c.quantity || 1), 0);
-  const totalSide = sortedSide.reduce((s, c) => s + (c.count || c.quantity || 1), 0);
 
   // 3. MOP Logo in upper-right corner, with the site address below it
   const LOGO_H = 84;
@@ -329,7 +335,9 @@ export async function renderDeckImageCanvas(
   ctx.fillStyle = "#94a3b8";
   ctx.font = SUBTITLE_FONT;
   const identity = `${deck.leader.name || "Leader"}  ·  ${deck.base.name || "Base"}`;
-  const totals = `${totalMain} Main${totalSide > 0 ? ` · ${totalSide} Sideboard` : ""}`;
+  const totals = sections
+    .map((s) => `${s.total} ${s.id === "main" ? "Main" : "Sideboard"}`)
+    .join(" · ");
   const subtitleLines = isPhone ? [identity, totals] : [`${identity}  ·  ${totals}`];
   subtitleLines.forEach((line, i) => {
     drawTruncatedText(ctx, line, PAD, cursorY + (isPhone ? 72 : 66) + i * 32, headerTextW);
@@ -338,86 +346,39 @@ export async function renderDeckImageCanvas(
   cursorY += HEADER_H;
 
   // 5. Leader & Base Section
-  ctx.fillStyle = "#22d3ee";
-  ctx.font = SECTION_FONT;
-  ctx.fillText("LEADER & BASE", PAD, cursorY + 18);
-  cursorY += 34;
-
-  drawCardTile(
-    ctx,
-    leaderFrontImg,
-    PAD,
-    cursorY,
-    LEADER_FRONT_W,
-    LEADER_H,
-    deck.leader.name || "Leader"
-  );
-
-  drawCardTile(
-    ctx,
-    leaderBackImg,
-    PAD + LEADER_FRONT_W + 20,
-    cursorY,
-    LEADER_BACK_W,
-    LEADER_H,
-    deck.leader.name || "Leader"
-  );
-
-  drawCardTile(
-    ctx,
-    baseImg,
-    PAD + LEADER_FRONT_W + 20 + LEADER_BACK_W + 20,
-    cursorY,
-    BASE_W,
-    LEADER_H,
-    deck.base.name || "Base"
-  );
-
-  cursorY += LEADER_H + 38;
-
-  // 6. Main Deck Section
-  ctx.fillStyle = "#22d3ee";
-  ctx.font = SECTION_FONT;
-  ctx.fillText(`MAIN DECK (${totalMain})`, PAD, cursorY + 18);
-  cursorY += 34;
-
-  sortedMain.forEach((card: DeckCard, idx: number) => {
-    const col = idx % COLS;
-    const row = Math.floor(idx / COLS);
-    const x = PAD + col * (CARD_W + GAP);
-    const y = cursorY + row * (CELL_H + GAP);
-    const qty = card.count || card.quantity || 1;
-    drawCountStrip(ctx, qty, x, y, CARD_W, STRIP_H, "#22d3ee");
-    drawCardTile(
-      ctx,
-      mainImgs[idx],
-      x,
-      y + STRIP_H,
-      CARD_W,
-      CARD_H,
-      card.name || card.id
-    );
-  });
-
-  cursorY += mainRows * CELL_H + Math.max(0, mainRows - 1) * GAP + 38;
-
-  // 7. Sideboard Section
-  if (sortedSide.length > 0) {
-    ctx.fillStyle = "#c084fc";
+  const drawSectionTitle = (title: string, color: string) => {
+    ctx.fillStyle = color;
     ctx.font = SECTION_FONT;
-    ctx.fillText(`SIDEBOARD (${totalSide})`, PAD, cursorY + 18);
-    cursorY += 34;
+    ctx.fillText(title, PAD, cursorY + 18);
+    cursorY += SECTION_TITLE_H;
+  };
 
-    sortedSide.forEach((card: DeckCard, idx: number) => {
-      const col = idx % COLS;
-      const row = Math.floor(idx / COLS);
-      const x = PAD + col * (CARD_W + GAP);
-      const y = cursorY + row * (CELL_H + GAP);
-      const qty = card.count || card.quantity || 1;
-      drawCountStrip(ctx, qty, x, y, CARD_W, STRIP_H, "#c084fc");
+  drawSectionTitle(LEADER_ROW.title, LEADER_ROW.accent);
+  const leaderName = deck.leader.name || "Leader";
+  const baseName = deck.base.name || "Base";
+  let tileX = PAD;
+  for (const [img, width, title] of [
+    [leaderFrontImg, LEADER_ROW.frontWidth, leaderName],
+    [leaderBackImg, LEADER_ROW.backWidth, leaderName],
+    [baseImg, LEADER_ROW.baseWidth, baseName],
+  ] as const) {
+    drawCardTile(ctx, img, tileX, cursorY, width, LEADER_ROW.height, title);
+    tileX += width + LEADER_ROW.gap;
+  }
+  cursorY += LEADER_ROW.height;
+
+  // 6. Main Deck and Sideboard Sections
+  sections.forEach((section, sectionIdx) => {
+    cursorY += SECTION_GAP;
+    drawSectionTitle(section.title, section.accent);
+
+    section.cards.forEach(({ card, count }, idx) => {
+      const x = PAD + (idx % COLS) * (CARD_W + GAP);
+      const y = cursorY + Math.floor(idx / COLS) * (CELL_H + GAP);
+      drawCountStrip(ctx, count, x, y, CARD_W, STRIP_H, section.accent);
       drawCardTile(
         ctx,
-        sideImgs[idx],
+        sectionImgs[sectionIdx][idx],
         x,
         y + STRIP_H,
         CARD_W,
@@ -425,13 +386,12 @@ export async function renderDeckImageCanvas(
         card.name || card.id
       );
     });
-  }
+
+    cursorY += sectionBodyH(section.cards.length);
+  });
 
   return canvas;
 }
-
-/** Width, in CSS pixels, up to which the phone layout is shown. */
-export const PHONE_MAX_WIDTH = 640;
 
 async function renderDeckImageUrl(
   options: RenderDeckImageOptions
