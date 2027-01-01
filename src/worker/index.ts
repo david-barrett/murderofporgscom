@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { callGeminiWithTrace, generateHexId } from "../gemini"
 import { parseCoachAnalysis, parseSynergyAnalysis } from "../lib/aiResponses"
-import { Deck } from "../lib/decks"
+import { getDeckPreview } from "../lib/deckPreview"
+import { type CardCache, Deck } from "../lib/decks"
 import { filterLegalSynergyPool, type SynergyFormat } from "../lib/synergyFinder"
 
+import { addDeckPreviewTags } from "./deckPage"
 import { PREMIER_BAN_LIST, SET_CONFIG } from "../react-app/lib/consts"; // adjust path to match your repo
 
 function getPremierLegalityRules(nowMs = Date.now()): {
@@ -872,6 +874,14 @@ app.get("/api/dev/karabast-wrapped", async (c) => {
 			502,
 		);
 	}
+});
+
+// ── Shared Deck Page ────────────────────────────────────────────────
+// `run_worker_first` in wrangler.json sends /deck here instead of straight to the page.
+app.get("/deck", async (c) => {
+	const page = await c.env.ASSETS.fetch(new Request(new URL("/", c.req.url)));
+	const preview = getDeckPreview(c.req.query("d") ?? "", cardCache as unknown as CardCache);
+	return page.ok && preview ? addDeckPreviewTags(page, preview, c.req.url) : page;
 });
 
 app.all("*", async (c) => {

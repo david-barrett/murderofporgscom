@@ -27,7 +27,14 @@
 	"upload_source_maps": true,
 	"assets": {
 		"directory": "./dist/client",
-		"not_found_handling": "single-page-application"
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		// With this list set, any path that isn't on it never reaches the Worker, so
+		// /api/* must stay. /deck is here for the link preview tags on shared decks.
+		"run_worker_first": [
+			"/api/*",
+			"/deck"
+		]
 	},
 	"d1_databases": [
 		{

@@ -66,6 +66,8 @@ Links already shared must keep working:
 
 The deck name is left out on purpose, to keep links short.
 
+Chat apps read only the HTML, so the Worker adds link preview tags to `/deck` (`src/worker/deckPage.ts`). `run_worker_first` in `wrangler.json` lists the only paths that reach the Worker, so a new Worker route outside `/api` must be added there.
+
 ## Adding a set
 
 1. Append its code to `ProtoSetId` in `src/lib/deckProto.ts`. Until then, decks with its cards can't be shared.
