@@ -22,6 +22,7 @@ import {
 import { DeckShareModal } from "../components/DeckShareModal";
 import { DeckGallery } from "../components/DeckGallery";
 import { AiFeedback } from "../components/AiFeedback";
+import { PageViewMetrics } from "../components/PageViewMetrics";
 import { ASPECT_CONFIG } from "../lib/consts";
 import { useDeckAddress } from "../lib/useDeckAddress";
 import {
@@ -978,6 +979,7 @@ export default function SynergyFinderPage() {
             onClose={() => setShowShareModal(false)}
           />
         )}
+        <PageViewMetrics route="synergy" />
       </div>
     </>
   );

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Copy, Crosshair, Download, Image as ImageIcon } from "lucide-react";
 import { Seo } from "../components/Seo";
+import { PageViewMetrics } from "../components/PageViewMetrics";
 import { type CardCache, type Deck } from "../../lib/decks";
 import { decodeDeckLinkToken } from "../../lib/deckProto";
 import {
@@ -161,6 +162,7 @@ export default function SharedDeckPage() {
             </picture>
           ) : null}
         </div>
+        {deck && !errorMsg && <PageViewMetrics route="deck" />}
       </div>
     </>
   );

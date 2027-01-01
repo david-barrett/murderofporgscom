@@ -9,6 +9,8 @@ export const ROUTE_METRICS_SLUG = {
 	assets: "route-assets",
 	deckGrader: "route-deckgrader",
 	wrapped: "route-wrapped",
+	deck: "route-deck",
+	synergy: "route-synergy",
 } as const;
 
 export type RouteMetricsKey = keyof typeof ROUTE_METRICS_SLUG;
