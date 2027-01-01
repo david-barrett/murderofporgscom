@@ -214,13 +214,18 @@ export function parseSWUDBCard(card: RawCard = {}): Card {
   };
 }
 
+/** Some sets (IBH, TS26) are cached without zero padding, e.g. "IBH_11". */
+function lookupCachedCard(id: string, cache: CardCache): RawCard | undefined {
+  return cache[id] ?? cache[id.replace(/_0+(?=\d)/, "_")];
+}
+
 function getMergedCardSource(
   entry: RawCard | null | undefined,
   cache: CardCache
 ): { id: string; merged: RawCard } {
   const rawId = String(entry?.id ?? entry?.Id ?? entry?.cardId ?? "");
   const id = normalizeCardId(rawId);
-  const cached = id ? (cache[id] ?? cache[rawId] ?? {}) : {};
+  const cached = id ? (lookupCachedCard(id, cache) ?? cache[rawId] ?? {}) : {};
   const count = Number(
     entry?.count ?? entry?.Count ?? cached.count ?? cached.Count ?? 1
   );
@@ -309,6 +314,7 @@ const SET_NUMBER_MAP: Record<string, string> = {
   "07": "LAW",
   "08": "ASH",
   "09": "HMW",
+  "27": "IC27",
 };
 
 export function normalizeCardId(cardId?: string | null): string {
@@ -342,11 +348,26 @@ function extractAndNormalizeId(
   fallback = "UNKNOWN"
 ): string {
   if (!imageUrl) return fallback;
-  const match = imageUrl.match(/\/([0-9A-Za-z]+)_[A-Z]{2}_/);
+  // Promo-style file name, e.g. "SWH_01_172_Open_Fire" -> Set "01", Number "172"
+  const swhMatch = imageUrl.match(/\/SWH_(\d{2})_(\d+)_/);
+  if (swhMatch && SET_NUMBER_MAP[swhMatch[1]]) {
+    return normalizeCardId(`${SET_NUMBER_MAP[swhMatch[1]]}_${swhMatch[2]}`);
+  }
+  // Icons sets prefix the CDN ID, e.g. "IC_27010110_EN_Supremacy"
+  const match = imageUrl.match(/\/(?:IC_)?([0-9A-Za-z]+)_[A-Z]{2}_/);
   if (match && match[1]) {
     return convertCdnIdToCacheId(match[1]);
   }
   return fallback;
+}
+
+/** Recover the ID of a cached meta deck card that was saved as "UNKNOWN". */
+function repairUnknownCard(entry: RawCard, cache: CardCache): RawCard {
+  if (entry?.id !== "UNKNOWN") return entry;
+  const id = extractAndNormalizeId(entry.imageUrl, "UNKNOWN");
+  if (!lookupCachedCard(id, cache)) return entry;
+  // Only keep these fields, so blank saved ones don't override the card cache.
+  return { id, count: entry.count, imageUrl: entry.imageUrl };
 }
 
 export const parseMetaDeck = (
@@ -402,10 +423,10 @@ export const parseMetaDeck = (
       count: 1,
     },
     deck: Array.isArray(metaDeck.deck)
-      ? metaDeck.deck
+      ? metaDeck.deck.map((entry: RawCard) => repairUnknownCard(entry, cache))
       : mapSectionItems("MainDeck"),
     sideboard: Array.isArray(metaDeck.sideboard)
-      ? metaDeck.sideboard
+      ? metaDeck.sideboard.map((entry: RawCard) => repairUnknownCard(entry, cache))
       : mapSectionItems("Sideboard"),
   };
 

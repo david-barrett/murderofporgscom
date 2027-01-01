@@ -114,6 +114,35 @@ app.get("/api/debug/stats", async (c) => {
 	return c.json({ rows: res.results ?? [] });
 });
 
+// ── Same-Origin Card Image Proxy (avoids CORS canvas tainting) ──────
+app.get("/api/card-image/:set/:number", async (c) => {
+	const set = c.req.param("set");
+	const number = c.req.param("number");
+	const face = c.req.query("face");
+
+	if (!/^[a-zA-Z0-9]{1,10}$/.test(set) || !/^[a-zA-Z0-9]{1,10}$/.test(number)) {
+		return c.json({ error: "Invalid card identifier" }, 400);
+	}
+
+	const upstreamUrl = `https://api.swu-db.com/cards/${set.toLowerCase()}/${number}?format=image${face === "back" ? "&face=back" : ""}`;
+	try {
+		const upstream = await fetch(upstreamUrl, {
+			headers: {
+				"User-Agent": "MurderOfPorgs-DeckImage/1.0",
+			},
+		});
+		if (!upstream.ok) {
+			return c.body(null, upstream.status === 404 ? 404 : 502);
+		}
+		const headers = new Headers();
+		headers.set("Content-Type", upstream.headers.get("Content-Type") || "image/png");
+		headers.set("Cache-Control", "public, max-age=86400");
+		return new Response(upstream.body, { status: 200, headers });
+	} catch {
+		return c.body(null, 502);
+	}
+});
+
 // ── SWUDB Deck Import Proxy ─────────────────────────────────────────
 app.get("/api/swudb/:deckId", async (c) => {
 	const deckId = c.req.param("deckId");

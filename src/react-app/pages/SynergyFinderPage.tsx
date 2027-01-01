@@ -10,6 +10,7 @@ import {
   Layers,
   RotateCw,
   Search,
+  Share2,
   Sparkles,
 } from "lucide-react";
 import { Seo } from "../components/Seo";
@@ -17,8 +18,14 @@ import {
   CardPreviewModal,
   type CardPreviewState,
 } from "../components/CardPreviewModal";
+import { DeckShareModal } from "../components/DeckShareModal";
 import { ASPECT_CONFIG } from "../lib/consts";
-import { type CardCache, getCardImageUrl } from "../../lib/decks";
+import {
+  type CardCache,
+  type Deck,
+  getCardImageUrl,
+  parseSWUDBDeck,
+} from "../../lib/decks";
 import {
   type BuiltDeckResult,
   type SynergyAnalysisResult,
@@ -97,6 +104,7 @@ export default function SynergyFinderPage() {
   const [result, setResult] = useState<SynergyAnalysisResult | null>(null);
   const [builtDeck, setBuiltDeck] = useState<BuiltDeckResult | null>(null);
   const [copiedDeck, setCopiedDeck] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [previewCard, setPreviewCard] = useState<CardPreviewState | null>(null);
 
   const clearResults = () => {
@@ -105,6 +113,7 @@ export default function SynergyFinderPage() {
     setErrorMsg(null);
     setBuiltDeck(null);
     setCopiedDeck(false);
+    setShowShareModal(false);
   };
 
   const formatFilteredLeaders = useMemo(
@@ -138,6 +147,35 @@ export default function SynergyFinderPage() {
   );
   const showBasePlanetDropdown = basePlanets.length > 0;
   const effectiveBasePlanet = showBasePlanetDropdown ? basePlanet : "";
+
+  const shareableBuiltDeck = useMemo<Deck | null>(() => {
+    if (!builtDeck || !selectedLeader) return null;
+    const targetColor = (builtDeck.chosenBaseColor || baseAspect).toLowerCase();
+    const targetPlanet = effectiveBasePlanet.toLowerCase();
+    let matchedBaseId = "";
+    for (const [key, raw] of Object.entries(CACHE)) {
+      if (!raw || String(raw.type ?? "").toUpperCase() !== "BASE") continue;
+      const aspects = Array.isArray(raw.aspects)
+        ? raw.aspects.map((a: unknown) => String(a).toLowerCase())
+        : [];
+      const matchesColor = targetColor === "any" || aspects.includes(targetColor);
+      const matchesPlanet =
+        !targetPlanet || String(raw.subtitle ?? "").toLowerCase() === targetPlanet;
+      if (matchesColor && matchesPlanet) {
+        matchedBaseId = key;
+        if (Number(raw.hp ?? 30) === 30) break;
+      }
+    }
+    return parseSWUDBDeck(
+      {
+        leader: { id: selectedLeader.id, count: 1 },
+        base: { id: matchedBaseId, count: 1 },
+        deck: builtDeck.cards.map((c) => ({ id: c.id, count: c.count })),
+        sideboard: builtDeck.sideboard.map((c) => ({ id: c.id, count: c.count })),
+      },
+      CACHE
+    );
+  }, [builtDeck, selectedLeader, baseAspect, effectiveBasePlanet]);
 
   const legalPool = useMemo(() => {
     if (!selectedLeader) return [];
@@ -761,18 +799,30 @@ export default function SynergyFinderPage() {
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard?.writeText(builtDeck.exportText);
-                  setCopiedDeck(true);
-                  setTimeout(() => setCopiedDeck(false), 2000);
-                }}
-                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-xl text-xs border border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
-              >
-                {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                {copiedDeck ? "Copied!" : "Copy Decklist"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard?.writeText(builtDeck.exportText);
+                    setCopiedDeck(true);
+                    setTimeout(() => setCopiedDeck(false), 2000);
+                  }}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-xl text-xs border border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  {copiedDeck ? "Copied!" : "Copy Decklist"}
+                </button>
+                {shareableBuiltDeck && (
+                  <button
+                    type="button"
+                    onClick={() => setShowShareModal(true)}
+                    className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Share2 size={14} />
+                    Share / Image
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -851,6 +901,15 @@ export default function SynergyFinderPage() {
           preview={previewCard}
           onClose={() => setPreviewCard(null)}
         />
+
+        {shareableBuiltDeck && (
+          <DeckShareModal
+            open={showShareModal}
+            deck={shareableBuiltDeck}
+            deckName={`${selectedLeader?.name || "Synergy"} (${builtDeck?.chosenBaseColor || baseAspect})`}
+            onClose={() => setShowShareModal(false)}
+          />
+        )}
       </div>
     </>
   );

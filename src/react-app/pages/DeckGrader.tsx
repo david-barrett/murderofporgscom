@@ -1,8 +1,9 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { 
   Cpu, Database, TrendingUp, Swords, 
   CheckCircle2, AlertTriangle, ArrowRightLeft, BarChart3, Sparkles, Crosshair, FileText,
-  Crown, Shield, Compass, Download, HelpCircle, Eye, X, RotateCw, Shuffle
+  Crown, Shield, Compass, Download, HelpCircle, Eye, X, RotateCw, Shuffle, Share2
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend 
@@ -10,6 +11,8 @@ import {
 import { PageViewMetrics } from "../components/PageViewMetrics";
 import { Seo } from '../components/Seo';
 import { CardPreviewModal, type CardPreviewState } from '../components/CardPreviewModal';
+import { DeckShareModal } from '../components/DeckShareModal';
+import { decodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
 import {
   type Deck,
@@ -95,10 +98,46 @@ export default function DeckGrader() {
 
   const resolvedCards: Record<string, any> = cardCache || {};
 
+  const [searchParams] = useSearchParams();
   const [selectedPreset, setSelectedPreset] = useState<string>(defaultKey);
   const [selectedMetaDeck, setSelectedMetaDeck] = useState<any>(() =>
     defaultKey ? metaDecks[defaultKey] ?? null : null
   );
+  const [showShareModal, setShowShareModal] = useState(false);
+
+  // Hydrate shared deck from ?d=<protobuf token> URL parameter if present
+  useEffect(() => {
+    const token = searchParams.get('d');
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { deck } = decodeDeckLinkToken(token, resolvedCards);
+        if (cancelled) return;
+        setSelectedPreset('');
+        setSelectedMetaDeck({
+          _source: 'swudb',
+          metadata: {
+            name: `${deck.leader.name || 'Shared'} Deck`,
+            author: 'Shared Link',
+          },
+          leader: { id: deck.leader.id, count: 1 },
+          base: { id: deck.base.id, count: 1 },
+          deck: deck.main.map((c) => ({ id: c.id, count: c.count })),
+          sideboard: deck.side.map((c) => ({ id: c.id, count: c.count })),
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setImportError(
+            err instanceof Error ? `Invalid shared deck link: ${err.message}` : 'Invalid shared deck link'
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, resolvedCards]);
 
   // Resolve the full Deck directly from selectedMetaDeck + cardCache JSON
   const currentDeck = useMemo<Deck>(() => {
@@ -161,14 +200,50 @@ export default function DeckGrader() {
     setAiError(null);
   };
 
-  /** Import a deck from SWUDB by URL or alphanumeric deck ID */
+  /** Import a deck from a Murder of Porgs share link (?d=...) or SWUDB URL/ID */
   const handleSwudbImport = async () => {
     if (!importUrl.trim()) return;
     setImportLoading(true);
     setImportError('');
 
     try {
-      const deckId = extractSwudbDeckId(importUrl);
+      const trimmed = importUrl.trim();
+      let protoToken: string | null = null;
+      if (/^CAEQ[\w-]{12,}$/.test(trimmed)) {
+        // A bare share token: version 1 links always start with these characters
+        protoToken = trimmed;
+      } else {
+        const dMatch = trimmed.match(/[?&]d=([^&#]+)/);
+        if (dMatch) {
+          protoToken = decodeURIComponent(dMatch[1]);
+        }
+      }
+
+      if (protoToken) {
+        const { deck } = decodeDeckLinkToken(protoToken, resolvedCards);
+        if (deck.main.length === 0) {
+          throw new Error('No cards found in the shared deck link.');
+        }
+        setSelectedPreset('');
+        setSelectedMetaDeck({
+          _source: 'swudb',
+          metadata: {
+            name: `${deck.leader.name || 'Shared'} Deck`,
+            author: 'Shared Link',
+          },
+          leader: { id: deck.leader.id, count: 1 },
+          base: { id: deck.base.id, count: 1 },
+          deck: deck.main.map((c) => ({ id: c.id, count: c.count })),
+          sideboard: deck.side.map((c) => ({ id: c.id, count: c.count })),
+        });
+        setImportUrl('');
+        setAiAnalysis(null);
+        setAiSource(null);
+        setAiError(null);
+        return;
+      }
+
+      const deckId = extractSwudbDeckId(trimmed);
 
       const res = await fetch(`/api/swudb/${deckId}`);
       if (!res.ok) {
@@ -422,8 +497,19 @@ const mainDeckPool = useMemo(
               <p className="text-xs text-slate-400 mt-0.5">Evaluate your Star Wars: Unlimited deck lists against top tournament archetypes.</p>
             </div>
           </div>
-          <div className="flex items-center gap-4 text-xs text-gray-300 bg-slate-950/80 px-4 py-2.5 rounded-xl border border-slate-800/80 shadow-inner">
-            <span className="flex items-center gap-2"><Database size={15} className="text-emerald-400" /> Cached Cards: <span className="font-bold text-white">{fetchStats.cached}</span></span>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-gray-300">
+            <div className="flex items-center gap-4 bg-slate-950/80 px-4 py-2.5 rounded-xl border border-slate-800/80 shadow-inner">
+              <span className="flex items-center gap-2"><Database size={15} className="text-emerald-400" /> Cached Cards: <span className="font-bold text-white">{fetchStats.cached}</span></span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              disabled={currentDeck.main.length === 0}
+              className="px-4 py-2.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold rounded-xl text-xs transition inline-flex items-center gap-1.5 cursor-pointer shadow-md"
+            >
+              <Share2 size={15} />
+              Share Deck
+            </button>
           </div>
         </header>
 
@@ -470,7 +556,7 @@ const mainDeckPool = useMemo(
                   type="text"
                   value={importUrl}
                   onChange={(e) => { setImportUrl(e.target.value); setImportError(''); }}
-                  placeholder="Paste SWUDB URL (e.g. swudb.com/deck/view/...) or ID..."
+                  placeholder="Paste SWUDB URL/ID or shared deck link (?d=...)..."
                   className="flex-1 min-w-0 bg-slate-950/90 border border-slate-800/90 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
                   onKeyDown={(e) => { if (e.key === 'Enter') handleSwudbImport(); }}
                 />
@@ -495,14 +581,25 @@ const mainDeckPool = useMemo(
               className="w-full bg-slate-950/90 border border-slate-800/90 rounded-xl p-3.5 text-xs font-mono text-slate-300 focus:outline-none resize-none shadow-inner cursor-default"
               placeholder="Select a meta preset or import a SWUDB deck above..."
             />
-            <button 
-              onClick={runAiAnalysis}
-              disabled={isAnalyzing}
-              className="w-full py-3 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/30 transition-all text-xs tracking-wide cursor-pointer"
-            >
-              <Cpu size={16} className={isAnalyzing ? "animate-spin" : ""} />
-              {isAnalyzing ? "Analyzing Deck Profile..." : "Run AI Analysis"}
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button 
+                onClick={runAiAnalysis}
+                disabled={isAnalyzing}
+                className="flex-1 py-3 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/30 transition-all text-xs tracking-wide cursor-pointer"
+              >
+                <Cpu size={16} className={isAnalyzing ? "animate-spin" : ""} />
+                {isAnalyzing ? "Analyzing Deck Profile..." : "Run AI Analysis"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                disabled={currentDeck.main.length === 0}
+                className="py-3 px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 font-semibold rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-all text-xs cursor-pointer"
+              >
+                <Share2 size={15} className="text-cyan-400" />
+                Share / Image
+              </button>
+            </div>
           </div>
 
           {/* RIGHT: GRADE, STATS & ARENA BREAKDOWN */}
@@ -1298,6 +1395,14 @@ const mainDeckPool = useMemo(
         <CardPreviewModal
           preview={previewCard}
           onClose={() => setPreviewCard(null)}
+        />
+
+        {/* DECK SHARE & STARFIELD IMAGE MODAL */}
+        <DeckShareModal
+          open={showShareModal}
+          deck={currentDeck}
+          deckName={deckMeta.name || leaderName}
+          onClose={() => setShowShareModal(false)}
         />
         <PageViewMetrics route="deckGrader" />
       </div>

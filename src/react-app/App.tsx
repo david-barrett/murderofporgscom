@@ -9,6 +9,7 @@ import { LinksPage } from "./pages/LinksPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { AssetsPage } from "./pages/AssetsPage";
 import DeckGrader from "./pages/DeckGrader";
+import SharedDeckPage from "./pages/SharedDeckPage";
 import SynergyFinderPage from "./pages/SynergyFinderPage";
 import WrappedPage from "./pages/WrappedPage";
 
@@ -23,6 +24,7 @@ export default function App() {
 					<Route path="links" element={<LinksPage />} />
 					<Route path="deckgrader" element={<DeckGrader />} />
 					<Route path="deckguide" element={<DeckGrader />} />
+					<Route path="deck" element={<SharedDeckPage />} />
 					<Route path="synergy" element={<SynergyFinderPage />} />
 					<Route path="wrapped" element={<WrappedPage />} />
 					<Route path="blog" element={<BlogIndexPage />} />
