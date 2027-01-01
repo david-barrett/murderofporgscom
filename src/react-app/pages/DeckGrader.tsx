@@ -175,9 +175,15 @@ export default function DeckGrader() {
     updateUrl(source, activeTab);
   };
 
-  // Load the deck from ?d= when the page opens or the address is changed by hand
+  // Load the deck from ?d= when the page opens or the address is changed by hand.
+  // With no ?d=, add the deck on screen to the address instead.
   useEffect(() => {
-    if (!urlToken || urlToken === shownToken.current) return;
+    if (!urlToken) {
+      // Opened without a deck: put the one on screen in the address
+      if (selectedMetaDeck) updateUrl(selectedMetaDeck, activeTab);
+      return;
+    }
+    if (urlToken === shownToken.current) return;
     shownToken.current = urlToken;
     try {
       // A saved meta deck keeps its name and author
@@ -195,6 +201,8 @@ export default function DeckGrader() {
         err instanceof Error ? `Invalid shared deck link: ${err.message}` : 'Invalid shared deck link'
       );
     }
+    // Run only when the deck in the address changes, not on every deck or tab change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlToken, metaDecks, resolvedCards]);
 
   // Resolve the full Deck directly from selectedMetaDeck + cardCache JSON
