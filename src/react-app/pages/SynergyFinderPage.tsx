@@ -879,6 +879,18 @@ export default function SynergyFinderPage() {
                 onPreview={setPreviewCard}
               />
             )}
+            {source === "gemini" && traceId && (
+              <AiFeedback
+                key={`${traceId}-deck`}
+                traceId={traceId}
+                builtDeck={[
+                  `Leader: ${selectedLeader?.name} (${selectedLeader?.id})`,
+                  `Base: ${shareableBuiltDeck?.base.name || "Any"} (${shareableBuiltDeck?.base.id || "none"})`,
+                  "",
+                  builtDeck.exportText,
+                ].join("\n")}
+              />
+            )}
           </section>
         )}
 

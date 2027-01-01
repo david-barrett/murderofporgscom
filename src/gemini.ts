@@ -24,7 +24,7 @@ export async function sendLangfuseFeedback(env: LangfuseEnv, feedback: AiFeedbac
 	const langfuse = getLangfuseConfig(env);
 	if (!langfuse) return false;
 
-	const name = "user-feedback";
+	const name = feedback.builtDeck ? "built-deck-feedback" : "user-feedback";
 	const res = await fetch(`${langfuse.baseUrl}/api/public/scores`, {
 		method: "POST",
 		headers: {
@@ -41,6 +41,7 @@ export async function sendLangfuseFeedback(env: LangfuseEnv, feedback: AiFeedbac
 				value: feedback.rating === "good" ? 1 : 0,
 				dataType: "BOOLEAN",
 				...(feedback.comment ? { comment: feedback.comment } : {}),
+				...(feedback.builtDeck ? { metadata: { deck: feedback.builtDeck } } : {}),
 			},
 		]),
 	});

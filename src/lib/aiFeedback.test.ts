@@ -27,6 +27,14 @@ describe("parseAiFeedback", () => {
     expect(parseAiFeedback({ traceId, visitorId: 5, rating: "good" })).toBeNull();
   });
 
+  it("keeps the list of a built deck, and rejects an empty one", () => {
+    const builtDeck = "Leader: A (HMW_003)\n\n3x B (HMW_008)";
+    expect(parseAiFeedback({ ...ids, rating: "good", builtDeck })?.builtDeck).toBe(builtDeck);
+    expect(parseAiFeedback({ ...ids, rating: "good" })).not.toHaveProperty("builtDeck");
+    expect(parseAiFeedback({ ...ids, rating: "good", builtDeck: " " })).toBeNull();
+    expect(parseAiFeedback({ ...ids, rating: "good", builtDeck: 5 })).toBeNull();
+  });
+
   it("rejects anything else", () => {
     expect(parseAiFeedback(null)).toBeNull();
     expect(parseAiFeedback({ ...ids, traceId: "nope", rating: "good" })).toBeNull();

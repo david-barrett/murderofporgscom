@@ -21,9 +21,10 @@ function getVisitorId(): string {
 
 /**
  * Good/bad rating and an optional comment for one AI answer. Give it
- * `key={traceId}` so that it resets when a new answer arrives.
+ * `key={traceId}` so that it resets when a new answer arrives. With `builtDeck`,
+ * the rating is for the deck built from that answer, and is saved with its list.
  */
-export function AiFeedback({ traceId }: { traceId: string }) {
+export function AiFeedback({ traceId, builtDeck }: { traceId: string; builtDeck?: string }) {
   const [rating, setRating] = useState<AiFeedbackRating | null>(null);
   const [comment, setComment] = useState("");
   const [status, setStatus] = useState<"idle" | "saving" | "rated" | "commented" | "error">("idle");
@@ -36,7 +37,7 @@ export function AiFeedback({ traceId }: { traceId: string }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // Langfuse replaces this visitor's earlier score, so always send the whole feedback.
-        body: JSON.stringify({ traceId, visitorId: getVisitorId(), rating: nextRating, comment }),
+        body: JSON.stringify({ traceId, visitorId: getVisitorId(), rating: nextRating, comment, builtDeck }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setStatus(withComment ? "commented" : "rated");
@@ -69,7 +70,9 @@ export function AiFeedback({ traceId }: { traceId: string }) {
   return (
     <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-slate-300 font-semibold mr-1">Was this AI answer useful?</span>
+        <span className="text-slate-300 font-semibold mr-1">
+          {builtDeck ? "Is this a good deck?" : "Was this AI answer useful?"}
+        </span>
         {ratingButton("good", "Good", "bg-emerald-950 text-emerald-300 border-emerald-700")}
         {ratingButton("bad", "Bad", "bg-red-950 text-red-300 border-red-700")}
         <span role="status" className="text-[11px]">
@@ -98,7 +101,7 @@ export function AiFeedback({ traceId }: { traceId: string }) {
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             maxLength={MAX_FEEDBACK_COMMENT_LENGTH}
-            aria-label="Feedback comment"
+            aria-label={builtDeck ? "Comment on the deck" : "Feedback comment"}
             placeholder={rating === "good" ? "What was useful? (optional)" : "What was wrong? (optional)"}
             className="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
           />
