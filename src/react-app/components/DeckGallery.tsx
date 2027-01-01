@@ -105,15 +105,23 @@ export function DeckGallery({
         <div className="flex items-baseline justify-between gap-3">
           <SectionTitle title={LEADER_ROW.title} accent={LEADER_ROW.accent} />
           {hasComments ? (
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-300">
-              <input
-                type="checkbox"
-                checked={commentsOn}
-                onChange={(e) => setCommentsOn(e.target.checked)}
-                className="h-4 w-4 cursor-pointer accent-cyan-500"
-              />
-              Show card comments
-            </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={commentsOn}
+              onClick={() => setCommentsOn(!commentsOn)}
+              className="-mt-3 mb-0.5 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-1 text-xs font-semibold text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            >
+              Card comments
+              <span
+                aria-hidden="true"
+                className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${commentsOn ? "bg-cyan-500" : "bg-slate-600"}`}
+              >
+                <span
+                  className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${commentsOn ? "translate-x-5" : ""}`}
+                />
+              </span>
+            </button>
           ) : (
             <span className="text-[11px] italic text-slate-400">Click any card to enlarge it</span>
           )}
