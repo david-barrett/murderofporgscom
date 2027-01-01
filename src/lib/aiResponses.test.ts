@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseCoachAnalysis, parseSynergyAnalysis } from "./aiResponses";
+import { type DeckCard, createEmptyDeck } from "./decks";
+import type { SynergyCandidate } from "./synergyFinder";
 
 describe("parseCoachAnalysis", () => {
   it("reads a fenced reply with the expected structure", () => {
@@ -37,6 +39,80 @@ describe("parseCoachAnalysis", () => {
     expect(parseCoachAnalysis('{"summary": "cut off')).toBeNull();
     expect(parseCoachAnalysis("[]")).toBeNull();
     expect(parseCoachAnalysis("null")).toBeNull();
+  });
+});
+
+describe("parseCoachAnalysis with a deck to check against", () => {
+  const card = (name: string, count: number, subtitle?: string) =>
+    ({ name, subtitle, count }) as DeckCard;
+  const legal = (name: string, text = "") => ({ name, text }) as SynergyCandidate;
+  const check = {
+    deck: {
+      ...createEmptyDeck(),
+      main: [card("Jar Jar Binks", 3, "Mesa Propose"), card("Open Fire", 2)],
+      side: [card("Shoot First", 2)],
+    },
+    legalCards: [legal("Open Fire"), legal("Waylay")],
+  };
+  const parse = (fields: object, against = check) =>
+    parseCoachAnalysis(JSON.stringify({ summary: "Ok", score: 84, ...fields }), against);
+
+  it("keys comments by card ID and drops cards that aren't in the deck", () => {
+    const main = [{ ...card("Jar Jar Binks", 3, "Mesa Propose"), id: "HMW_1" }];
+    const deck = { ...check.deck, main };
+    const cardComments = [
+      { name: "Jar Jar Binks, Mesa Propose", comment: "Starts the engine." },
+      { name: "Waylay", comment: "Not in the deck." },
+    ];
+    expect(parse({ cardComments }, { ...check, deck })?.cardComments).toEqual({
+      HMW_001: "Starts the engine.",
+    });
+  });
+
+  it("takes the letter from the score, and rejects a reply without one", () => {
+    expect(parse({ strengths: ["Fast"] })).toMatchObject({
+      score: 84, grade: "A", strengths: ["Fast"], weaknesses: [],
+    });
+    expect(parse({ score: 120 })).toBeNull();
+    expect(parse({ score: undefined })).toBeNull();
+  });
+
+  it("keeps swaps the deck can make and drops the rest", () => {
+    const swap = (cut: string, add: string, count: number) => ({
+      cut: [{ name: cut, count }],
+      add: [{ name: add, count }],
+      reason: "Why",
+    });
+    const parsed = parse({
+      suggestedChanges: [
+        swap("Jar Jar Binks, Mesa Propose", "Waylay", 2),
+        swap("Not In Deck", "Waylay", 1),
+        swap("Jar Jar Binks", "Made Up", 1),
+        // Only one more copy fits under the limit of 3.
+        swap("Jar Jar Binks", "Open Fire", 3),
+      ],
+    });
+    expect(parsed?.suggestedChanges).toEqual([
+      { cut: "-2 Jar Jar Binks, Mesa Propose", add: "+2 Waylay", reason: "Why" },
+      { cut: "-1 Jar Jar Binks, Mesa Propose", add: "+1 Open Fire", reason: "Why" },
+    ]);
+  });
+
+  it("only brings in sideboard cards, unless there is no sideboard", () => {
+    const sideboardPlan = [
+      {
+        matchup: "vs. Aggro",
+        out: [{ name: "Jar Jar Binks", count: 2 }],
+        in: [{ name: "Waylay", count: 1 }, { name: "Shoot First", count: 2 }],
+        reason: "Cheaper",
+      },
+    ];
+    expect(parse({ sideboardPlan })?.sideboardPlan?.[0].in).toBe("+2 Shoot First");
+    const noSide = { ...check, deck: { ...check.deck, side: [] } };
+    expect(parse({ sideboardPlan }, noSide)?.sideboardPlan?.[0]).toMatchObject({
+      out: "-1 Jar Jar Binks, Mesa Propose",
+      in: "+1 Waylay",
+    });
   });
 });
 

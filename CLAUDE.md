@@ -36,7 +36,9 @@ Feature ideas are logged in `FEATURE_IDEAS.md`.
   - `deckProto.ts`: share link encoding
   - `deckImage.ts`: draws the deck image on a canvas (browser only)
   - `deckGrader.ts`, `synergyFinder.ts`, `wrapped.ts`: logic for the tool pages
-  - `aiResponses.ts`: checks Gemini's JSON replies. It drops unknown fields, so a new field in a prompt needs adding here too
+  - `metaStats.ts`: what recent top 8 decks play. `legality.ts`: reprints and Premier sets
+  - `aiPrompts.ts`: the coach and synergy prompts, with their reply schemas
+  - `aiResponses.ts`: checks Gemini's JSON replies. It drops unknown fields, so a new field in a prompt or schema needs adding here too
 - `src/react-app`: pages, components and layout. Routes are in `App.tsx`, and every page except home and not-found loads on demand
   - `lib/consts.ts`: set colours, ban lists and special card rules. Rotation dates are worked out from `sets-cache.json`
 - `src/worker/index.ts`: all `/api` routes
@@ -45,6 +47,14 @@ Feature ideas are logged in `FEATURE_IDEAS.md`.
 - `content`: blog posts, tags and authors. Velite compiles them to `.velite`, imported as `#velite`
 
 The "builder" is the Leader Synergy page (`/synergy`), after "Build 50-Card Deck" is pressed.
+
+## Deck grades
+
+Gemini decides the grade, not fixed rules. Code only checks that the deck has enough cards, and gives Gemini facts to judge from. There is no grade without Gemini.
+
+- `/api/coach` returns the grade and the advice together. The browser only sends card IDs and counts, and the Worker looks up the rest.
+- Each grade is saved in the D1 table `deck_grades` and reused while the deck is unchanged. Raise `COACH_PROMPT_VERSION` after changing the coach prompt, or when a new set should bring new grades.
+- `npm run regen-meta-v2` downloads the latest 100 top 8 decks, which the grader and builder both use. Run it after `npm run regen-cards`.
 
 ## Card IDs
 

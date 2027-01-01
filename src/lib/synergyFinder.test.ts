@@ -274,6 +274,8 @@ describe("buildHeuristicSynergies", () => {
     });
 
     expect(deck.chosenBaseColor).toBe("Cunning");
+    // Only the recommended card has a reason, because there are no top 8 stats here
+    expect(deck.cardComments).toEqual({ LAW_050: "Synergy pick: Ambush" });
     expect(deck.cards.map((c) => c.id)).toContain("LAW_050");
     expect(deck.cards.map((c) => c.id)).not.toContain("LAW_060");
   });

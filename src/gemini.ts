@@ -212,9 +212,12 @@ export async function callGeminiWithTrace(opts: {
 	apiKey: string;
 	mode: "interactions" | "generateContent";
 	timeoutMs?: number;
+	/** The reply structure to enforce. Only generateContent uses it. */
+	responseSchema?: Record<string, unknown>;
+	temperature?: number;
 	metadata?: Record<string, unknown>;
 }): Promise<GeminiAttemptResult> {
-	const { c, traceId, name, model, prompt, apiKey, mode, timeoutMs = 15000, metadata } = opts;
+	const { c, traceId, name, model, prompt, apiKey, mode, timeoutMs = 15000, responseSchema, temperature = 0.3, metadata } = opts;
 	const startTime = new Date().toISOString();
 
 	let text = "";
@@ -265,8 +268,9 @@ export async function callGeminiWithTrace(opts: {
 				body: JSON.stringify({
 					contents: [{ role: "user", parts: [{ text: prompt }] }],
 					generationConfig: {
-						temperature: 0.3,
+						temperature,
 						responseMimeType: "application/json",
+						...(responseSchema ? { responseSchema } : {}),
 					},
 				}),
 			});

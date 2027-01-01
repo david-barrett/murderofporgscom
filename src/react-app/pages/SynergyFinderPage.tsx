@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -39,11 +40,16 @@ import {
   getBasePlanetsFromCache,
   getLeadersFromCache,
   hasNextPremierPool,
+  pickLegalBase,
 } from "../../lib/synergyFinder";
+import { encodeDeckLinkToken } from "../../lib/deckProto";
 import { findCardData } from "../../lib/deckGrader";
+import { buildMetaStats } from "../../lib/metaStats";
 import cardCache from "../../data/card-cache.json";
+import metaDecksCache from "../../data/meta-decks-v2.json";
 
 const CACHE = (cardCache || {}) as CardCache;
+const META_STATS = buildMetaStats(metaDecksCache, CACHE);
 
 const BASE_COLORS: Array<{ id: string; label: string }> = [
   { id: "Any", label: "Any" },
@@ -152,32 +158,35 @@ export default function SynergyFinderPage() {
 
   const shareableBuiltDeck = useMemo<Deck | null>(() => {
     if (!builtDeck || !selectedLeader) return null;
-    const targetColor = (builtDeck.chosenBaseColor || baseAspect).toLowerCase();
-    const targetPlanet = effectiveBasePlanet.toLowerCase();
-    let matchedBaseId = "";
-    for (const [key, raw] of Object.entries(CACHE)) {
-      if (!raw || String(raw.type ?? "").toUpperCase() !== "BASE") continue;
-      const aspects = Array.isArray(raw.aspects)
-        ? raw.aspects.map((a: unknown) => String(a).toLowerCase())
-        : [];
-      const matchesColor = targetColor === "any" || aspects.includes(targetColor);
-      const matchesPlanet =
-        !targetPlanet || String(raw.subtitle ?? "").toLowerCase() === targetPlanet;
-      if (matchesColor && matchesPlanet) {
-        matchedBaseId = key;
-        if (Number(raw.hp ?? 30) === 30) break;
-      }
-    }
+    const baseId = pickLegalBase({
+      cardCache: CACHE,
+      baseColor: builtDeck.chosenBaseColor || baseAspect,
+      basePlanet: effectiveBasePlanet,
+      useForce,
+      format,
+      selectedSet,
+      leader: selectedLeader,
+      metaStats: META_STATS,
+    });
     return parseSWUDBDeck(
       {
         leader: { id: selectedLeader.id, count: 1 },
-        base: { id: matchedBaseId, count: 1 },
+        base: { id: baseId, count: 1 },
         deck: builtDeck.cards.map((c) => ({ id: c.id, count: c.count })),
         sideboard: builtDeck.sideboard.map((c) => ({ id: c.id, count: c.count })),
       },
       CACHE
     );
-  }, [builtDeck, selectedLeader, baseAspect, effectiveBasePlanet]);
+  }, [builtDeck, selectedLeader, baseAspect, effectiveBasePlanet, useForce, format, selectedSet]);
+
+  const graderLink = useMemo(() => {
+    if (!shareableBuiltDeck) return null;
+    try {
+      return `/deckgrader?d=${encodeDeckLinkToken(shareableBuiltDeck).token}`;
+    } catch {
+      return null;
+    }
+  }, [shareableBuiltDeck]);
 
   const legalPool = useMemo(() => {
     if (!selectedLeader) return [];
@@ -186,6 +195,7 @@ export default function SynergyFinderPage() {
       leader: selectedLeader,
       baseAspect,
       baseOptions: { allowSplash, baseTrait, basePlanet: effectiveBasePlanet, useForce },
+      metaStats: META_STATS,
       format,
       selectedSet,
     });
@@ -243,6 +253,7 @@ export default function SynergyFinderPage() {
         format,
         selectedSet,
         candidates: legalPool,
+        metaStats: META_STATS,
       })
     );
     setSource("heuristic");
@@ -678,8 +689,11 @@ export default function SynergyFinderPage() {
                     buildSynergyDeck({
                       recommendedCards: result.recommendedCards,
                       legalPool,
+                      leader: selectedLeader ?? undefined,
                       leaderAspects: selectedLeader?.aspects,
                       baseAspect,
+                      recommendedBaseColor: result.recommendedBaseColor,
+                      metaStats: META_STATS,
                       allowSplash,
                     })
                   )
@@ -784,6 +798,11 @@ export default function SynergyFinderPage() {
                   <Hammer className="w-4 h-4 text-emerald-400" /> Built Deck ({builtDeck.totalCards} cards)
                 </h3>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                  {shareableBuiltDeck?.base.name && (
+                    <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                      Base: <strong className="text-slate-100">{shareableBuiltDeck.base.name}</strong>
+                    </span>
+                  )}
                   {builtDeck.chosenBaseColor && (
                     <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-800/60 text-cyan-300 font-semibold">
                       Base Color: {builtDeck.chosenBaseColor}
@@ -819,6 +838,15 @@ export default function SynergyFinderPage() {
                   {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
                   {copiedDeck ? "Copied!" : "Copy Decklist"}
                 </button>
+                {graderLink && (
+                  <Link
+                    to={graderLink}
+                    className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition inline-flex items-center gap-1.5"
+                  >
+                    <Sparkles size={14} />
+                    Grade This Deck
+                  </Link>
+                )}
                 {shareableBuiltDeck && (
                   <button
                     type="button"

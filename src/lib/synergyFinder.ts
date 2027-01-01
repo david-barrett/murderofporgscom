@@ -10,6 +10,14 @@ import {
   PREMIER_BAN_LIST,
   SET_CONFIG,
 } from "../react-app/lib/consts";
+import { getCardKey, getTodayIsoDate } from "./legality";
+import {
+  type MetaStats,
+  createUsageLookup,
+  getDeckProfile,
+  getPopularBaseColor,
+  getUsageScore,
+} from "./metaStats";
 
 export type SynergyFormat = "single_set" | "premier" | "next_premier" | "eternal";
 
@@ -42,7 +50,18 @@ export interface SynergyCandidate {
   number: string;
   text?: string;
   imageUrl: string | null;
+  /** How well the card's text and traits match the leader. */
   relevanceScore: number;
+  /** The part of relevanceScore that comes from the chosen base options. */
+  optionScore?: number;
+  /** How much recent top 8 decks play the card, favouring this leader. 0 without data. */
+  metaScore?: number;
+  /** Share of this leader's top 8 decks that play it, and how many decks that is from. */
+  leaderShare?: number;
+  leaderDecks?: number;
+  overallShare?: number;
+  averageCopies?: number;
+  sideShare?: number;
   isSplash?: boolean;
   aspectPenalty?: number;
 }
@@ -78,6 +97,8 @@ export interface BuiltDeckResult {
   upgradeCount: number;
   curve: Record<string, number>;
   exportText: string;
+  /** Why each card is in the deck, by normalized card ID. Cards without a real reason are left out. */
+  cardComments: Record<string, string>;
 }
 
 export interface SynergyRecommendation {
@@ -85,6 +106,8 @@ export interface SynergyRecommendation {
   name: string;
   role: string;
   reason: string;
+  /** Copies to play, when the AI suggested a number. */
+  copies?: number;
 }
 
 export interface SynergyTheme {
@@ -104,14 +127,6 @@ export function isTwinSunsSet(setCode?: string | null): boolean {
   if (!setCode) return false;
   const clean = setCode.trim().toUpperCase();
   return clean === "TS" || /^TS\d+$/.test(clean);
-}
-
-function getTodayIsoDate(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 /** Extract all Leader cards from the card cache, sorted alphabetically by name. */
@@ -432,6 +447,17 @@ function scoreCandidateSynergy(
   return score;
 }
 
+/** Tournament use comes first. Text match mostly orders cards that no top 8 deck plays. */
+function getRankScore(card: SynergyCandidate): number {
+  if (card.metaScore === undefined) return card.relevanceScore;
+  return (
+    card.metaScore +
+    Math.min(card.relevanceScore, 20) * 0.25 +
+    // The trait, planet or Force options were asked for, so they count for about as much as popularity.
+    (card.optionScore ?? 0) * 10
+  );
+}
+
 /**
  * Filter cardCache to legal, in-aspect (or optional 1-aspect splash) non-Leader/non-Base cards
  * for the chosen leader, optional base aspect color, base options, and format.
@@ -440,6 +466,8 @@ export function filterLegalSynergyPool(params: {
   cardCache: CardCache;
   leader: {
     id?: string;
+    name?: string;
+    subtitle?: string;
     aspects?: string[];
     text?: string;
     back_text?: string;
@@ -450,6 +478,7 @@ export function filterLegalSynergyPool(params: {
   format: SynergyFormat;
   selectedSet?: string;
   maxCandidates?: number;
+  metaStats?: MetaStats | null;
 }): SynergyCandidate[] {
   const {
     cardCache,
@@ -459,6 +488,7 @@ export function filterLegalSynergyPool(params: {
     format,
     selectedSet = "",
     maxCandidates,
+    metaStats,
   } = params;
 
   const todayStr = getTodayIsoDate();
@@ -474,6 +504,14 @@ export function filterLegalSynergyPool(params: {
   const targetSet = selectedSet.trim().toUpperCase();
 
   const candidates: SynergyCandidate[] = [];
+  const seenCards = new Set<string>();
+  const getUsage = metaStats
+    ? createUsageLookup(
+        metaStats,
+        leader,
+        baseAspect && baseAspect.toLowerCase() !== "any" ? baseAspect : undefined
+      )
+    : null;
 
   for (const [rawKey, raw] of Object.entries(cardCache || {})) {
     if (!raw) continue;
@@ -531,6 +569,12 @@ export function filterLegalSynergyPool(params: {
       }
     }
 
+    // A reprinted card is one card, so only offer its first legal printing.
+    const cardKey = getCardKey(raw);
+    if (seenCards.has(cardKey)) continue;
+    seenCards.add(cardKey);
+
+    const usage = getUsage?.({ name: cardName, subtitle: cardSubtitle });
     const relevanceScore = scoreCandidateSynergy(
       leaderText,
       leaderTraits,
@@ -553,16 +597,28 @@ export function filterLegalSynergyPool(params: {
       text: raw.text ? String(raw.text) : undefined,
       imageUrl: getCardImageUrl(entry),
       relevanceScore,
+      ...(usage
+        ? {
+            metaScore: getUsageScore(usage),
+            optionScore: relevanceScore - scoreCandidateSynergy(leaderText, leaderTraits, raw),
+            leaderShare: usage.leaderShare,
+            leaderDecks: usage.leaderDecks,
+            overallShare: usage.overallShare,
+            averageCopies: usage.averageCopies,
+            sideShare: usage.sideShare,
+          }
+        : {}),
       isSplash: aspectPenalty > 0,
       aspectPenalty,
     });
   }
 
   candidates.sort((a, b) => {
-    if (b.relevanceScore !== a.relevanceScore) {
-      return b.relevanceScore - a.relevanceScore;
-    }
-    return a.cost - b.cost || a.name.localeCompare(b.name);
+    return (
+      getRankScore(b) - getRankScore(a) ||
+      a.cost - b.cost ||
+      a.name.localeCompare(b.name)
+    );
   });
 
   return typeof maxCandidates === "number" && maxCandidates > 0
@@ -577,8 +633,17 @@ export function buildHeuristicSynergies(params: {
   format: SynergyFormat;
   selectedSet?: string;
   candidates: SynergyCandidate[];
+  metaStats?: MetaStats | null;
 }): SynergyAnalysisResult {
-  const { leader, baseAspect, format, selectedSet, candidates } = params;
+  const { leader, format, selectedSet, metaStats } = params;
+  const isAnyColor = !params.baseAspect || params.baseAspect.toLowerCase() === "any";
+  // With "Any", settle on a colour first so that every pick fits in one deck.
+  const baseAspect = isAnyColor
+    ? chooseBaseColor({ pool: params.candidates, leader, metaStats })
+    : params.baseAspect;
+  const candidates = isAnyColor
+    ? scopePoolToColor(params.candidates, leader.aspects, baseAspect, false)
+    : params.candidates;
   const scopeLabel =
     format === "single_set"
       ? `Set ${selectedSet || "Selected"}`
@@ -588,12 +653,17 @@ export function buildHeuristicSynergies(params: {
           ? "Next Set Premier"
           : "Eternal";
 
-  const colorLabel =
-    baseAspect && baseAspect.toLowerCase() !== "any" ? baseAspect : "Any Base Color";
+  const colorLabel = baseAspect;
+  const usesTopDecks = candidates.some((c) => c.leaderShare);
 
   const top = candidates.slice(0, 12);
   return {
-    strategy: `Heuristic Synergy Scan for ${leader.name}${leader.subtitle ? ` (${leader.subtitle})` : ""} with ${colorLabel} in ${scopeLabel}. Highlighting cards with direct keyword, trait, and ability-text overlap with ${leader.name}'s front and deployed abilities.`,
+    recommendedBaseColor: baseAspect,
+    strategy: `Heuristic Synergy Scan for ${leader.name}${leader.subtitle ? ` (${leader.subtitle})` : ""} with ${colorLabel} in ${scopeLabel}. ${
+      usesTopDecks
+        ? `Highlighting the cards that recent top 8 ${leader.name} decks play most.`
+        : `Highlighting cards with direct keyword, trait, and ability-text overlap with ${leader.name}'s front and deployed abilities.`
+    }`,
     synergyThemes: [
       {
         theme: "Leader Ability & Keyword Overlap",
@@ -608,15 +678,134 @@ export function buildHeuristicSynergies(params: {
       id: c.id,
       name: c.name,
       role: c.type === "Event" ? "Interaction" : c.cost <= 2 ? "Early Curve" : "Core Synergy",
-      reason:
-        c.relevanceScore > 0
+      reason: c.leaderShare
+        ? `Played in ${Math.round(c.leaderShare * 100)}% of ${leader.name}'s recent top 8 decks${c.text ? `: "${c.text.slice(0, 90)}${c.text.length > 90 ? "..." : ""}"` : "."}`
+        : c.relevanceScore > 0
           ? `${c.isSplash ? "[Splash +2c] " : ""}Shares mechanics or traits with ${leader.name}${c.text ? `: "${c.text.slice(0, 90)}${c.text.length > 90 ? "..." : ""}"` : "."}`
           : `${c.isSplash ? "[Splash +2c] " : ""}Legal ${c.aspects.join("/")} ${c.type.toLowerCase()} (${c.cost}c) fitting ${colorLabel} curve.`,
     })),
   };
 }
 
-function getCardMaxCopies(text?: string): number {
+const BASE_COLORS = ["Aggression", "Command", "Cunning", "Vigilance"];
+
+/** Keep the cards a leader and base colour can play, marking splash cards. */
+function scopePoolToColor(
+  pool: SynergyCandidate[],
+  leaderAspects: string[],
+  baseColor: string,
+  allowSplash: boolean
+): SynergyCandidate[] {
+  const allowed = new Set([...leaderAspects, baseColor].map((a) => a.toLowerCase()));
+  return pool
+    .map((c) => {
+      const aspectPenalty = c.aspects.filter((a) => !allowed.has(a.toLowerCase())).length * 2;
+      return { ...c, aspectPenalty, isSplash: aspectPenalty > 0 };
+    })
+    .filter((c) => c.aspectPenalty <= (allowSplash ? 2 : 0));
+}
+
+/** The base colour this leader wins with, or else the one with the strongest card pool. */
+export function chooseBaseColor(params: {
+  pool: SynergyCandidate[];
+  leader: { name?: string; subtitle?: string; aspects?: string[] };
+  metaStats?: MetaStats | null;
+  recommendedCards?: SynergyRecommendation[];
+}): string {
+  const { pool, leader, metaStats, recommendedCards = [] } = params;
+  const popular = getPopularBaseColor(metaStats, leader);
+  if (popular) return popular;
+
+  const recIds = new Set(recommendedCards.map((r) => r.id.toUpperCase()));
+  const recNames = new Set(recommendedCards.map((r) => r.name.toLowerCase()));
+  let bestColor = "Cunning";
+  let bestScore = -1;
+  for (const color of BASE_COLORS) {
+    let score = 0;
+    for (const c of scopePoolToColor(pool, leader.aspects ?? [], color, false)) {
+      const isRec = recIds.has(c.id.toUpperCase()) || recNames.has(c.name.toLowerCase());
+      score += isRec ? 20 + c.relevanceScore : c.relevanceScore > 0 ? 2 : 0;
+      score += (c.metaScore ?? 0) / 10;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestColor = color;
+    }
+  }
+  return bestColor;
+}
+
+/** Pick a base that is legal in the format, preferring what top 8 decks use. */
+export function pickLegalBase(params: {
+  cardCache: CardCache;
+  baseColor?: string;
+  basePlanet?: string;
+  useForce?: boolean;
+  format: SynergyFormat;
+  selectedSet?: string;
+  leader?: { name?: string; subtitle?: string };
+  metaStats?: MetaStats | null;
+}): string {
+  const { cardCache, format, metaStats, leader, useForce = false } = params;
+  const color = params.baseColor?.toLowerCase() ?? "";
+  const planet = params.basePlanet?.trim().toLowerCase() ?? "";
+  const targetSet = params.selectedSet?.trim().toUpperCase() ?? "";
+  const todayStr = getTodayIsoDate();
+  const leaderKey = leader ? getCardKey(leader) : "";
+
+  const uses = new Map<string, number>();
+  for (const d of metaStats?.decks ?? []) {
+    const key = getCardKey(d.deck.base);
+    uses.set(key, (uses.get(key) ?? 0) + (d.leaderKey === leaderKey ? 10 : 1));
+  }
+
+  const isLegal = (raw: RawCard, id: string, inFormat: SynergyFormat) => {
+    const setCode = String(raw.set || "").toUpperCase();
+    if (isTwinSunsSet(setCode)) return false;
+    if (!isSetLegalForFormat(setCode, inFormat, targetSet, todayStr)) return false;
+    const banList = inFormat === "eternal" ? ETERNAL_BAN_LIST : PREMIER_BAN_LIST;
+    return (
+      inFormat === "single_set" ||
+      !isCardBanned(id, String(raw.name ?? ""), raw.subtitle, banList, todayStr)
+    );
+  };
+
+  const findBest = (inFormat: SynergyFormat, needPlanet: boolean): string => {
+    let best = "";
+    let bestScore = -Infinity;
+    for (const [key, raw] of Object.entries(cardCache || {})) {
+      if (!raw || String(raw.type ?? "").toUpperCase() !== "BASE") continue;
+      const id = normalizeCardId(raw.id || key);
+      if (!isLegal(raw, id, inFormat)) continue;
+      const aspects = (Array.isArray(raw.aspects) ? raw.aspects : []).map((a: unknown) =>
+        String(a).toLowerCase()
+      );
+      if (color && color !== "any" && !aspects.includes(color)) continue;
+      if (needPlanet && String(raw.subtitle ?? "").toLowerCase() !== planet) continue;
+      const text = String(raw.text ?? "");
+      // The builder always makes 50 cards, so these bases would make it illegal or odd.
+      if (/minimum deck size/i.test(text)) continue;
+      const score =
+        (useForce && /the force/i.test(text) ? 10_000 : 0) +
+        (uses.get(getCardKey(raw)) ?? 0) * 10 +
+        Number(raw.hp ?? 0) / 10;
+      if (score > bestScore) {
+        bestScore = score;
+        best = id;
+      }
+    }
+    return best;
+  };
+
+  return (
+    (planet && findBest(format, true)) ||
+    findBest(format, false) ||
+    // A single set may have no base in this colour. Any base can be used in limited.
+    findBest("premier", false)
+  );
+}
+
+export function getCardMaxCopies(text?: string): number {
   const match = String(text ?? "").match(
     /a deck can have up to (\d+) copies of this card/i
   );
@@ -629,17 +818,44 @@ function costBucketKey(cost: number): string {
   return String(cost);
 }
 
+const DEFAULT_CURVE: Record<string, number> = {
+  "1": 5,
+  "2": 13,
+  "3": 11,
+  "4": 8,
+  "5": 6,
+  "6+": 7,
+};
+
 /**
- * Build a balanced 50-card deck around the recommended synergy cards,
- * targeting standard competitive curve and Unit / Event / Upgrade ratios.
+ * With top 8 decks for the leader, recommended cards fill at most this share, and
+ * the cards those decks play fill the rest. Without any, the picks fill the deck.
+ */
+const MAX_RECOMMENDED_SHARE = 0.8;
+
+/** How often top 8 decks play a card, for cards the AI didn't comment on. */
+function describeTop8Use(card: SynergyCandidate, leaderName = "this leader"): string {
+  const say = (share: number, whose: string) =>
+    share > 0 ? `In ${Math.max(1, Math.round(share * 100))}% of ${whose} top 8 decks.` : "";
+  return (
+    say(card.leaderShare ?? 0, `recent ${leaderName}`) || say(card.overallShare ?? 0, "all recent")
+  );
+}
+
+/**
+ * Build a 50-card deck around the recommended cards. The curve and card types
+ * follow recent top 8 decks with this leader, or a standard deck without any.
  */
 export function buildSynergyDeck(params: {
   recommendedCards: SynergyRecommendation[];
   legalPool: SynergyCandidate[];
+  leader?: { name?: string; subtitle?: string };
   leaderAspects?: string[];
   baseAspect?: string;
+  recommendedBaseColor?: string;
   allowSplash?: boolean;
   targetSize?: number;
+  metaStats?: MetaStats | null;
 }): BuiltDeckResult {
   const {
     recommendedCards,
@@ -648,71 +864,43 @@ export function buildSynergyDeck(params: {
     baseAspect = "Any",
     allowSplash = false,
     targetSize = 50,
+    metaStats,
   } = params;
+  const leader = { ...params.leader, aspects: leaderAspects };
 
-  // If baseAspect is "Any", pick the single strongest Base Color from recommendedCards + legalPool
   let chosenBaseColor =
     baseAspect && baseAspect.toLowerCase() !== "any" ? baseAspect : undefined;
   let scopedPool = legalPool;
-
   if (!chosenBaseColor) {
-    const baseColors = ["Aggression", "Command", "Cunning", "Vigilance"];
-    const leaderLower = new Set(leaderAspects.map((a) => a.toLowerCase()));
-    const recIds = new Set(recommendedCards.map((r) => r.id.toUpperCase()));
-    const recNames = new Set(recommendedCards.map((r) => r.name.toLowerCase()));
-
-    let bestColor = "Cunning";
-    let bestScore = -1;
-
-    for (const color of baseColors) {
-      const allowed = new Set([...leaderLower, color.toLowerCase()]);
-      let score = 0;
-      for (const c of legalPool) {
-        const inAspect = c.aspects.every((a) => allowed.has(a.toLowerCase()));
-        if (!inAspect) continue;
-        const isRec =
-          recIds.has(c.id.toUpperCase()) || recNames.has(c.name.toLowerCase());
-        score += isRec ? 20 + c.relevanceScore : c.relevanceScore > 0 ? 2 : 0;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestColor = color;
-      }
-    }
-
-    chosenBaseColor = bestColor;
-    const allowedFinal = new Set([...leaderLower, chosenBaseColor.toLowerCase()]);
-    scopedPool = legalPool
-      .map((c) => {
-        const penalty =
-          c.aspects.filter((a) => !allowedFinal.has(a.toLowerCase())).length * 2;
-        return {
-          ...c,
-          isSplash: penalty > 0,
-          aspectPenalty: penalty,
-        };
-      })
-      .filter((c) => (allowSplash ? c.aspectPenalty <= 2 : c.aspectPenalty === 0));
+    chosenBaseColor =
+      BASE_COLORS.find((c) => c.toLowerCase() === params.recommendedBaseColor?.toLowerCase()) ??
+      chooseBaseColor({ pool: legalPool, leader, metaStats, recommendedCards });
+    scopedPool = scopePoolToColor(legalPool, leaderAspects, chosenBaseColor, allowSplash);
   }
 
-  const targetCurve: Record<string, number> = {
-    "1": 5,
-    "2": 13,
-    "3": 11,
-    "4": 8,
-    "5": 6,
-    "6+": 7,
-  };
-  const targetTypeCaps = {
-    Unit: Math.round(targetSize * 0.74), // ~37
-    Event: Math.round(targetSize * 0.18), // ~9
-    Upgrade: Math.max(2, targetSize - Math.round(targetSize * 0.74) - Math.round(targetSize * 0.18)), // ~4
-  };
+  const profile = getDeckProfile(metaStats, leader, chosenBaseColor, targetSize);
+  const targetCurve = profile?.curve ?? DEFAULT_CURVE;
+  const defaultUnits = Math.round(targetSize * 0.74); // ~37
+  const defaultEvents = Math.round(targetSize * 0.18); // ~9
+  const targetTypeCaps = profile
+    ? { Unit: profile.units, Event: profile.events, Upgrade: profile.upgrades }
+    : {
+        Unit: defaultUnits,
+        Event: defaultEvents,
+        Upgrade: Math.max(2, targetSize - defaultUnits - defaultEvents), // ~4
+      };
 
   const curve: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0, "6+": 0 };
   const typeCounts = { Unit: 0, Event: 0, Upgrade: 0 };
   const addedCounts = new Map<string, number>();
   const builtMap = new Map<string, BuiltDeckCard>();
+  const cardComments: Record<string, string> = {};
+  const addComment = (card: SynergyCandidate, rec?: SynergyRecommendation) => {
+    const comment = rec?.reason
+      ? `Synergy pick: ${rec.reason}`
+      : describeTop8Use(card, params.leader?.name);
+    if (comment) cardComments[normalizeCardId(card.id)] ??= comment;
+  };
   let totalCards = 0;
 
   const poolById = new Map<string, SynergyCandidate>();
@@ -735,10 +923,12 @@ export function buildSynergyDeck(params: {
     card: SynergyCandidate,
     desiredCopies: number,
     isSynergyPick: boolean,
-    respectCaps: boolean
+    /** How far past the curve and type targets this may go. Infinity ignores them. */
+    slack: number,
+    rec?: SynergyRecommendation
   ) => {
     if (totalCards >= targetSize) return;
-    const nameKey = card.name.trim().toLowerCase();
+    const nameKey = getCardKey(card);
     const maxAllowed = getCardMaxCopies(card.text);
     const current = addedCounts.get(nameKey) ?? 0;
     if (current >= maxAllowed) return;
@@ -748,11 +938,9 @@ export function buildSynergyDeck(params: {
     const bucket = costBucketKey(effectiveCost);
 
     let toAdd = Math.min(desiredCopies, maxAllowed - current, targetSize - totalCards);
-    if (respectCaps) {
-      const typeRoom = targetTypeCaps[cardType] - typeCounts[cardType];
-      const curveRoom = targetCurve[bucket] - curve[bucket];
-      toAdd = Math.min(toAdd, Math.max(0, typeRoom), Math.max(0, curveRoom));
-    }
+    const typeRoom = targetTypeCaps[cardType] + slack - typeCounts[cardType];
+    const curveRoom = targetCurve[bucket] + slack - curve[bucket];
+    toAdd = Math.min(toAdd, typeRoom, curveRoom);
     if (toAdd <= 0) return;
 
     addedCounts.set(nameKey, current + toAdd);
@@ -760,6 +948,7 @@ export function buildSynergyDeck(params: {
     typeCounts[cardType] += toAdd;
     curve[bucket] += toAdd;
 
+    addComment(card, rec);
     const existing = builtMap.get(nameKey);
     if (existing) {
       existing.count += toAdd;
@@ -779,45 +968,54 @@ export function buildSynergyDeck(params: {
     }
   };
 
-  // Pass 1: Include recommended synergy cards once each (2-3 copies; 2 for 5+ cost or splash)
-  const seenSynergyNames = new Set<string>();
+  // Pass 1: the recommended cards, in order
+  const seenSynergyCards = new Set<string>();
+  const recommendedLimit = targetSize * (profile?.sameLeader ? MAX_RECOMMENDED_SHARE : 1);
   for (const rec of recommendedCards) {
+    if (totalCards >= recommendedLimit) break;
     const found =
       poolById.get(rec.id.toUpperCase()) ?? poolByName.get(rec.name.toLowerCase());
     if (!found) continue;
-    const nameKey = found.name.trim().toLowerCase();
-    if (seenSynergyNames.has(nameKey)) continue;
-    seenSynergyNames.add(nameKey);
+    const cardKey = getCardKey(found);
+    if (seenSynergyCards.has(cardKey)) continue;
+    seenSynergyCards.add(cardKey);
     const effectiveCost = found.cost + (found.aspectPenalty ?? 0);
-    const desired = found.isSplash || effectiveCost >= 5 ? 2 : 3;
-    addCopies(found, desired, true, false);
+    const usual = Math.round(found.averageCopies ?? 0);
+    const fallback = found.isSplash || effectiveCost >= 5 ? 2 : 3;
+    addCopies(found, rec.copies || usual || fallback, true, Infinity, rec);
   }
 
-  // Pass 2: Fill remaining curve & type ratios using in-aspect legal cards
+  // Passes 2 to 5: fill the curve, with cards from top 8 decks before any others.
+  // Going slightly off the curve is better than adding an unproven card.
   const inAspectPool = scopedPool.filter((c) => !c.isSplash);
-  for (const card of inAspectPool) {
-    if (totalCards >= targetSize) break;
-    addCopies(card, 3, false, true);
-  }
-
-  // Pass 3: If still short of targetSize (e.g. narrow single-set pool), relax bucket caps
-  for (const card of inAspectPool) {
-    if (totalCards >= targetSize) break;
-    addCopies(card, 3, false, false);
+  const provenPool = inAspectPool.filter(
+    (c) => (c.metaScore ?? 0) > 0 || (c.optionScore ?? 0) > 0
+  );
+  const passes: Array<[SynergyCandidate[], number]> = [
+    [provenPool, 0],
+    [provenPool, 2],
+    [inAspectPool, 0],
+    [inAspectPool, Infinity],
+  ];
+  for (const [pool, slack] of passes) {
+    for (const card of pool) {
+      if (totalCards >= targetSize) break;
+      addCopies(card, Math.round(card.averageCopies ?? 0) || 3, false, slack);
+    }
   }
 
   const cards = Array.from(builtMap.values()).sort(
     (a, b) => a.cost - b.cost || a.name.localeCompare(b.name)
   );
 
-  // Pass 4: Build up to a 10-card sideboard (tech/removal/sentinel/flex), respecting main+side copy limits
+  // Build up to a 10-card sideboard (tech/removal/sentinel/flex), respecting main+side copy limits
   const SIDEBOARD_TARGET = 10;
   const sideboardMap = new Map<string, BuiltDeckCard>();
   let sideboardCount = 0;
 
   const isTechOrInteraction = (card: SynergyCandidate): number => {
     const t = (card.text ?? "").toLowerCase();
-    let score = card.relevanceScore;
+    let score = Math.min(card.relevanceScore, 20) + 200 * (card.sideShare ?? 0);
     if (card.type.toUpperCase() === "EVENT") score += 6;
     if (t.includes("sentinel") || t.includes("restore")) score += 6;
     if (t.includes("defeat") || t.includes("discard") || t.includes("saboteur")) score += 5;
@@ -831,7 +1029,7 @@ export function buildSynergyDeck(params: {
 
   for (const card of sideboardCandidates) {
     if (sideboardCount >= SIDEBOARD_TARGET) break;
-    const nameKey = card.name.trim().toLowerCase();
+    const nameKey = getCardKey(card);
     // Do not suggest a card in the sideboard if it is already in the main deck or sideboard
     if (addedCounts.has(nameKey) || sideboardMap.has(nameKey)) continue;
 
@@ -842,6 +1040,12 @@ export function buildSynergyDeck(params: {
     addedCounts.set(nameKey, toAdd);
     sideboardCount += toAdd;
 
+    const rec = recommendedCards.find(
+      (r) =>
+        r.id.toUpperCase() === card.id.toUpperCase() ||
+        r.name.toLowerCase() === card.name.toLowerCase()
+    );
+    addComment(card, rec);
     sideboardMap.set(nameKey, {
       id: card.id,
       name: card.name,
@@ -851,11 +1055,7 @@ export function buildSynergyDeck(params: {
       arena: card.arena,
       aspects: card.aspects,
       imageUrl: card.imageUrl,
-      isSynergyPick: recommendedCards.some(
-        (r) =>
-          r.id.toUpperCase() === card.id.toUpperCase() ||
-          r.name.toLowerCase() === card.name.toLowerCase()
-      ),
+      isSynergyPick: Boolean(rec),
       set: card.set
     });
   }
@@ -886,5 +1086,6 @@ export function buildSynergyDeck(params: {
     upgradeCount: typeCounts.Upgrade,
     curve,
     exportText,
+    cardComments,
   };
 }

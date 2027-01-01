@@ -14,6 +14,8 @@ import {
   PREMIER_BAN_LIST,
   SET_CONFIG,
 } from "../react-app/lib/consts";
+import { getCardKey, getTodayIsoDate, hasPremierPrinting } from "./legality";
+import { type MetaStats, getProvenPercent } from "./metaStats";
 
 export interface DeckMetaInfo {
   name: string;
@@ -48,13 +50,13 @@ export interface DeckAnalysis {
   groundRatio: number;
   avgUnitCost: string;
   inferredArchetype: string;
-  score: number;
-  grade: string;
-  warnings: string[];
-  bonuses: string[];
+  /** Why the deck can't be graded, or null if it can. */
+  invalidReason: string | null;
   parsedCards: DeckCard[];
   traitCounts: Record<string, number>;
   outOfAspect: number;
+  /** Share of the main deck seen in recent top 8 decks. Null if it can't be compared. */
+  provenPercent: number | null;
   sets: Set<string>;
   validForPremier: boolean;
   validForEternal: boolean;
@@ -70,12 +72,22 @@ export interface SideboardMatchupPlan {
   inCards: DeckCard[];
 }
 
-export interface AiCoachAnalysis {
+/** The grade comes from Gemini. Code only checks that the deck can be graded. */
+export interface AiGrade {
+  score: number;
+  grade: string;
+  strengths: string[];
+  weaknesses: string[];
+}
+
+export interface AiCoachAnalysis extends Partial<AiGrade> {
   summary: string;
   mulligan: string[];
   tactics?: string[];
-  sideboardPlan?: Array<{ matchup: string; out: string; in: string }>;
+  sideboardPlan?: Array<{ matchup: string; out: string; in: string; reason?: string }>;
   suggestedChanges?: Array<{ cut: string; add: string; reason: string }>;
+  /** What each card does in this deck, by normalized card ID. */
+  cardComments?: Record<string, string>;
 }
 
 // Hardcoded competitive baseline curves
@@ -340,7 +352,19 @@ export function getMaxCopiesForCard(
   return 3;
 }
 
-/** Analyze a deck's curve, arena split, format legality, and overall competitive score. */
+const GRADE_CUTOFFS: Array<[number, string]> = [
+  [90, "S"],
+  [80, "A"],
+  [70, "B"],
+  [60, "C"],
+  [50, "D"],
+];
+
+export function getGrade(score: number): string {
+  return GRADE_CUTOFFS.find(([min]) => score >= min)?.[1] ?? "F";
+}
+
+/** Work out a deck's curve, arena split, format legality, and whether it can be graded. */
 export function analyzeDeck(
   main: DeckCard[],
   allAspects: string[],
@@ -348,7 +372,8 @@ export function analyzeDeck(
   metaTargetData: Record<string, MetaTargetBucket>,
   base?: Card | RawCard | null,
   side: DeckCard[] = [],
-  leader?: Card | RawCard | null
+  leader?: Card | RawCard | null,
+  metaStats?: MetaStats | null
 ): DeckAnalysis {
   const c: Record<string, number> = {
     "1": 0,
@@ -372,11 +397,8 @@ export function analyzeDeck(
   const premierIssuesSet = new Set<string>();
   const eternalIssuesSet = new Set<string>();
 
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  const todayStr = `${year}-${month}-${day}`;
+  const todayStr = getTodayIsoDate();
+  let hasNonPremierCard = false;
 
   const allAspectsSet = new Set(allAspects);
   const copyCounts = new Map<
@@ -387,7 +409,8 @@ export function analyzeDeck(
   const checkCardLegality = (
     rawId: string,
     cardName: string,
-    cardSet: string
+    cardSet: string,
+    cached: RawCard | null
   ) => {
     const premierBan =
       PREMIER_BAN_LIST[rawId] || PREMIER_BAN_LIST[cardName];
@@ -416,12 +439,18 @@ export function analyzeDeck(
     const setKey = cardSet.trim().toUpperCase();
     const setCfg = setKey ? SET_CONFIG[setKey] : undefined;
     if (setCfg) {
-      if (setCfg.dateRotatedOut && setCfg.dateRotatedOut <= todayStr) {
+      const isRotated = Boolean(setCfg.dateRotatedOut) && setCfg.dateRotatedOut <= todayStr;
+      const isUpcoming = Boolean(setCfg.dateLegal) && setCfg.dateLegal > todayStr;
+      if (!isRotated && !isUpcoming) return;
+      // Any printing can be played, so a reprint in a legal set makes this one legal.
+      if (hasPremierPrinting(cached, cardCache, todayStr)) return;
+      hasNonPremierCard = true;
+      if (isRotated) {
         premierIssuesSet.add(
           `Rotated out of Premier: ${setCfg.label} (${setKey})`
         );
       }
-      if (setCfg.dateLegal && setCfg.dateLegal > todayStr) {
+      if (isUpcoming) {
         premierIssuesSet.add(
           `Not yet legal in Premier: ${setCfg.label} (${setKey})`
         );
@@ -438,7 +467,8 @@ export function analyzeDeck(
     checkCardLegality(
       leaderId,
       leader.name || leaderCached?.name || leaderId,
-      leader.set || leaderCached?.set || ""
+      leader.set || leaderCached?.set || "",
+      leaderCached
     );
   }
 
@@ -448,7 +478,8 @@ export function analyzeDeck(
     checkCardLegality(
       baseId,
       base.name || baseCached?.name || baseId,
-      base.set || baseCached?.set || ""
+      base.set || baseCached?.set || "",
+      baseCached
     );
   }
 
@@ -462,7 +493,8 @@ export function analyzeDeck(
       item.text ? item : cached || item,
       cardCache
     );
-    const copyKey = cardId || cardName.toUpperCase();
+    // Copies are counted per card, so different printings share one limit.
+    const copyKey = cached ? getCardKey(cached) : cardId || cardName.toUpperCase();
     const prev = copyCounts.get(copyKey);
     copyCounts.set(copyKey, {
       count: (prev?.count ?? 0) + qty,
@@ -522,7 +554,7 @@ export function analyzeDeck(
       outOfAspect += qty;
     }
 
-    checkCardLegality(cardId, cardName, cardSet);
+    checkCardLegality(cardId, cardName, cardSet, cached);
 
     parsedCards.push({
       ...item,
@@ -552,7 +584,8 @@ export function analyzeDeck(
       item.text ? item : cached || item,
       cardCache
     );
-    const copyKey = cardId || cardName.toUpperCase();
+    // Copies are counted per card, so different printings share one limit.
+    const copyKey = cached ? getCardKey(cached) : cardId || cardName.toUpperCase();
     const prev = copyCounts.get(copyKey);
     copyCounts.set(copyKey, {
       count: (prev?.count ?? 0) + qty,
@@ -562,7 +595,7 @@ export function analyzeDeck(
     if (cardSet) {
       sets.add(cardSet);
     }
-    checkCardLegality(cardId, cardName, cardSet);
+    checkCardLegality(cardId, cardName, cardSet, cached);
   }
 
   for (const entry of copyCounts.values()) {
@@ -595,74 +628,17 @@ export function analyzeDeck(
     "Inferred Target": targetCurve[cost] || 0,
   }));
 
-  let score = 100;
-  const warnings: string[] = [];
-  const bonuses: string[] = [];
-
   const minDeckSize = getMinimumDeckSize(base, cardCache);
-
+  let invalidReason: string | null = null;
   if (countTotal < minDeckSize) {
-    score -= (minDeckSize - countTotal) * 2;
-    const minMsg = `Deck contains only ${countTotal} cards (Minimum is ${minDeckSize}).`;
-    premierIssuesSet.add(minMsg);
-    eternalIssuesSet.add(minMsg);
-    warnings.push(minMsg);
-  } else if (countTotal > minDeckSize + 4) {
-    score -= (countTotal - minDeckSize) * 1.5;
-    warnings.push(
-      `Deck count (${countTotal}) exceeds optimal ${minDeckSize} cards, lowering draw consistency.`
-    );
-  } else {
-    bonuses.push(
-      `Optimized Deck Thickness (${minDeckSize}-${minDeckSize + 2} cards)`
-    );
+    invalidReason = `Not a valid deck: it has ${countTotal} cards and needs at least ${minDeckSize}.`;
+    const issue = `Deck contains only ${countTotal} cards (Minimum is ${minDeckSize}).`;
+    premierIssuesSet.add(issue);
+    eternalIssuesSet.add(issue);
   }
 
-  if (c["2"] < 8) {
-    score -= 15;
-    warnings.push(
-      "Severely low 2-drop unit count. You may stumble on critical resource turn 1-2."
-    );
-  } else {
-    bonuses.push("Consistent Early Game Curve Base");
-  }
-
-  if (unitCount > 0 && spaceRatio < 20) {
-    score -= 10;
-    warnings.push(
-      "Vulnerable to space raids (<20% space units). Control of space arena at risk."
-    );
-  } else if (unitCount > 0 && groundRatio < 25) {
-    score -= 10;
-    warnings.push(
-      "Lacking ground anchor units (<25% ground). Opponents may freely seize initiative."
-    );
-  } else {
-    bonuses.push("Healthy Ground & Space Arena Split");
-  }
-
-  if (inferredArchetype === "Aggro Rush" && c["6+"] > 2) {
-    score -= 10;
-    warnings.push(
-      "Too many high-cost cards (>5 cost) for an aggressive curve profile."
-    );
-  }
-
-  if (events > 14) {
-    score -= 8;
-    warnings.push(
-      "High event count may result in dead hands with no unit presence on board."
-    );
-  } else {
-    bonuses.push("Strong Unit-to-Event Balance");
-  }
-
-  let grade = "A";
-  if (score >= 90) grade = "S";
-  else if (score >= 80) grade = "A";
-  else if (score >= 70) grade = "B";
-  else if (score >= 60) grade = "C";
-  else grade = "F";
+  // The saved decks are all Premier, so decks with other cards aren't compared.
+  const provenPercent = hasNonPremierCard ? null : getProvenPercent(parsedCards, metaStats);
 
   const premierIssues = [...premierIssuesSet];
   const eternalIssues = [...eternalIssuesSet];
@@ -683,13 +659,11 @@ export function analyzeDeck(
     groundRatio,
     avgUnitCost: avgUnitCost.toFixed(2),
     inferredArchetype,
-    score: Math.max(0, Math.min(100, score)),
-    grade,
-    warnings,
-    bonuses,
+    invalidReason,
     parsedCards,
     traitCounts,
     outOfAspect,
+    provenPercent,
     sets,
     validForPremier: premierIssues.length === 0,
     validForEternal: eternalIssues.length === 0,

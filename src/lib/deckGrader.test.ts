@@ -8,6 +8,7 @@ import {
   computeMetaTargetCurves,
   extractSwudbDeckId,
   findCardData,
+  getGrade,
   getMaxCopiesForCard,
   getMinimumDeckSize,
   parseDeckListText,
@@ -171,7 +172,7 @@ describe("computeMetaTargetCurves", () => {
 });
 
 describe("analyzeDeck", () => {
-  it("computes curve, arena split, out-of-aspect count, and S-grade for a balanced 50-card deck", () => {
+  it("computes curve, arena split, out-of-aspect count, and validity for a 50-card deck", () => {
     const main: DeckCard[] = [
       // 36 ground 2-drops (12 sets of 3) + 14 space 3-drops (4 sets of 3 + 1 set of 2) = 50 cards
       ...Array.from({ length: 12 }, (_, i) =>
@@ -216,21 +217,19 @@ describe("analyzeDeck", () => {
     expect(result.groundRatio).toBe(72);
     expect(result.spaceRatio).toBe(28);
     expect(result.outOfAspect).toBe(2);
-    expect(result.score).toBe(100);
-    expect(result.grade).toBe("S");
+    expect(result.invalidReason).toBeNull();
     expect(result.validForPremier).toBe(true);
     expect(result.validForEternal).toBe(true);
   });
 
-  it("penalizes undersized decks and flags format invalidity", () => {
+  it("rejects undersized decks and flags format invalidity", () => {
     const main = [makeDeckCard({ id: "LAW_174", count: 3, quantity: 3 })];
     const result = analyzeDeck(main, ["Villainy"], sampleCache, {});
 
     expect(result.totalCards).toBe(3);
     expect(result.validForPremier).toBe(false);
     expect(result.validForEternal).toBe(false);
-    expect(result.warnings.length).toBeGreaterThan(0);
-    expect(result.grade).toBe("F");
+    expect(result.invalidReason).toContain("3 cards and needs at least 50");
   });
 
   it("respects base minimum deck size modifiers (e.g. Data Vault 60, Thermal Oscillator 45)", () => {
@@ -260,8 +259,15 @@ describe("analyzeDeck", () => {
       { text: "Your minimum deck size is increased by 10 cards." }
     );
     expect(dataVaultResult.totalCards).toBe(60);
-    expect(dataVaultResult.warnings).toEqual([]);
-    expect(dataVaultResult.bonuses).toContain("Optimized Deck Thickness (60-62 cards)");
+    expect(dataVaultResult.invalidReason).toBeNull();
+    const tooFew = analyzeDeck(
+      sixtyCards.slice(1),
+      ["Command"],
+      sampleCache,
+      {},
+      { text: "Your minimum deck size is increased by 10 cards." }
+    );
+    expect(tooFew.invalidReason).toContain("57 cards and needs at least 60");
   });
 
   it("enforces 3-copy limit across main+side unless overridden by card text (e.g. Swarming Vulture Droid)", () => {
@@ -367,6 +373,25 @@ describe("analyzeDeck", () => {
     expect(result.validForEternal).toBe(true);
     expect(result.premierIssues.some((m) => m.includes("Rotated out of Premier"))).toBe(true);
     expect(result.premierIssues.some((m) => m.includes("Banned/Suspended in Premier"))).toBe(true);
+  });
+});
+
+describe("grades and copy limits", () => {
+  it("has a D between C and F", () => {
+    expect([90, 80, 70, 60, 50, 49].map(getGrade)).toEqual(["S", "A", "B", "C", "D", "F"]);
+  });
+
+  it("counts copies across printings of the same card", () => {
+    const cache: CardCache = {
+      LAW_500: { name: "Twice Printed", type: "Unit", cost: 2, set: "LAW", number: "500" },
+      HMW_500: { name: "Twice Printed", type: "Unit", cost: 2, set: "HMW", number: "500" },
+    };
+    const main = [
+      makeDeckCard({ id: "LAW_500", name: "Twice Printed", set: "LAW" }),
+      makeDeckCard({ id: "HMW_500", name: "Twice Printed", set: "HMW" }),
+    ];
+    const { premierIssues } = analyzeDeck(main, ["Cunning"], cache, {});
+    expect(premierIssues).toContain("Twice Printed has 6 copies (max 3)");
   });
 });
 

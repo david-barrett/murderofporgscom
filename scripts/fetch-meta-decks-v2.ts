@@ -1,69 +1,94 @@
-// // scripts/fetch-meta-decks.js
-// const fs = require('fs');
-// const path = require('path');
-// const { parseMetaDeck } = require('../src//react-app/components/Decks.tsx');
+// Saves recent top 8 tournament decks to src/data/meta-decks-v2.json.
+// Cards are stored as IDs and counts. The card cache supplies the rest.
 
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { parseMetaDeck } from '../src/lib/decks.ts';
+import { formatCardTypeLabel, parseMetaDeck, type Card, type CardCache } from '../src/lib/decks.ts';
+import { findCardData } from '../src/lib/deckGrader.ts';
+import { getCardKey, isPremierSet } from '../src/lib/legality.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const DECK_COUNT = 100;
+const API_URL = `https://swumetastats.com/api/decklists?placement=top8&take=${DECK_COUNT}`;
 
-function loadCardCache() {
-  const cachePath = path.join(__dirname, '../src/data/card-cache.json');
-  if (!fs.existsSync(cachePath)) {
-    return {};
-  }
-  return JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+const dataDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/data');
+
+interface ApiDeck {
+  leaderName?: string;
+  standing?: number;
+  matchRecord?: string;
+  player?: { name?: string };
+  tournament?: { name?: string; startDate?: string };
 }
 
-async function fetchAndGenerateMetaDecks() {
-  console.log("Fetching tournament meta decklists...");
-  try {
-    const response = await fetch('https://swumetastats.com/api/decklists?placement=top8&take=5');
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = await response.json();
-    const decklistsArray = data.decklists || [];
-
-    if (decklistsArray.length === 0) {
-      console.log("⚠️ API returned an empty list. Skipping file write to protect existing data.");
-      return;
-    }
-
-    const cardCache = loadCardCache();
-    const curatedMetaDecks = {};
-
-    decklistsArray.forEach((deck, index) => {
-      const key = `metaDeck_${index + 1}`;
-      const parsed = parseMetaDeck(deck, cardCache);
-
-      curatedMetaDecks[key] = {
-        metadata: {
-          name: `${deck.leaderName ? deck.leaderName.split('|')[0].trim() : 'Competitive'} (${deck.archetype || 'Meta'})`,
-          author: deck.player?.name || "Tournament Top 8",
-          winRate: "58%"
-        },
-        leader: parsed.leader,
-        base: parsed.base,
-        deck: parsed.main,
-        sideboard: parsed.side
-      };
-    });
-
-    const dir = path.join(__dirname, '../src/data');
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-
-    fs.writeFileSync(path.join(dir, 'meta-decks-v2.json'), JSON.stringify(curatedMetaDecks, null, 2));
-    console.log("Successfully generated src/data/meta-decks.json with normalized IDs!");
-  } catch (err) {
-    console.error("❌ Meta deck sync error:", err.message);
-  }
+/**
+ * IDs are read from image URLs, and some promo URLs have an odd format. Match
+ * those cards by name instead, choosing a Premier printing if there is one.
+ * Returns null if the card isn't in the cache.
+ */
+function resolveId(card: Card, cache: CardCache): string | null {
+  if (/^[A-Z0-9]+_\d+$/.test(card.id) && findCardData(card.id, cache)) return card.id;
+  const type = formatCardTypeLabel(card.type);
+  const printings = Object.entries(cache).filter(
+    ([, raw]) => raw.type === type && getCardKey(raw) === getCardKey(card)
+  );
+  const legal = printings.find(([, raw]) => isPremierSet(String(raw.set)));
+  return (legal ?? printings[0])?.[0] ?? null;
 }
 
-fetchAndGenerateMetaDecks();
+
+async function fetchMetaDecks() {
+  console.log('Fetching tournament meta decklists...');
+  const cardCache = JSON.parse(fs.readFileSync(path.join(dataDir, 'card-cache.json'), 'utf8'));
+
+  const response = await fetch(API_URL, { signal: AbortSignal.timeout(120_000) });
+  if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+  const decklists: ApiDeck[] = (await response.json()).decklists ?? [];
+
+  const saved: Record<string, unknown> = {};
+  let skipped = 0;
+  for (const deck of decklists) {
+    const parsed = parseMetaDeck(deck, cardCache);
+    const leaderName = deck.leaderName?.split('|')[0].trim() ?? '';
+    // A card the cache doesn't know would skew the grades, so skip its deck.
+    const compact = (cards: Card[]) =>
+      cards.map((card) => ({ id: resolveId(card, cardCache), count: card.count }));
+    const main = compact(parsed.main);
+    const side = compact(parsed.side);
+    const [leader, base] = compact([parsed.leader, parsed.base]);
+    const hasUnknown = [leader, base, ...main, ...side].some((c) => !c.id);
+    const wrongLeader = parsed.leader.name.split('|')[0].trim() !== leaderName;
+    if (main.length === 0 || hasUnknown || wrongLeader) {
+      skipped++;
+      continue;
+    }
+    saved[`metaDeck_${Object.keys(saved).length + 1}`] = {
+      metadata: {
+        name: `${leaderName} (Meta)`,
+        author: deck.player?.name || 'Tournament Top 8',
+        record: deck.matchRecord ?? '',
+        standing: deck.standing ?? null,
+        event: deck.tournament?.name ?? '',
+        date: deck.tournament?.startDate?.slice(0, 10) ?? '',
+      },
+      leader: { id: leader.id },
+      base: { id: base.id },
+      deck: main,
+      sideboard: side,
+    };
+  }
+
+  const count = Object.keys(saved).length;
+  if (count < decklists.length / 2 || count === 0) {
+    throw new Error(`Only ${count} of ${decklists.length} decks were usable, so nothing was saved.`);
+  }
+  // One deck per line keeps the file small and its diffs readable.
+  const lines = Object.entries(saved).map(([key, deck]) => `${JSON.stringify(key)}: ${JSON.stringify(deck)}`);
+  fs.writeFileSync(path.join(dataDir, 'meta-decks-v2.json'), `{\n${lines.join(',\n')}\n}\n`);
+  console.log(`Saved ${count} decks to src/data/meta-decks-v2.json (${skipped} skipped).`);
+}
+
+fetchMetaDecks().catch((err) => {
+  console.error('❌ Meta deck sync error:', err.message);
+  process.exitCode = 1;
+});

@@ -42,6 +42,7 @@ import {
   extractSwudbDeckId,
   findCardData,
 } from '../../lib/deckGrader';
+import { buildMetaStats } from '../../lib/metaStats';
 
 import cardCache from '../../data/card-cache.json';
 import metaDecksCache from '../../data/meta-decks-v2.json';
@@ -107,6 +108,29 @@ function toSharedDeckSource(deck: Deck) {
   };
 }
 
+/** Group the saved meta decks by leader, most played first. */
+function groupPresets(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  metaDecks: Record<string, any>,
+  cache: CardCache
+): Array<{ id: string; name: string; keys: string[] }> {
+  const keysByLeader = new Map<string, string[]>();
+  for (const key of Object.keys(metaDecks)) {
+    const id = String(metaDecks[key].leader?.id ?? key);
+    keysByLeader.set(id, [...(keysByLeader.get(id) ?? []), key]);
+  }
+  const groups = [...keysByLeader].map(([id, keys]) => {
+    const leader = findCardData(id, cache);
+    return { id, name: leader?.name ?? id, subtitle: leader?.subtitle, keys };
+  });
+  return groups
+    .map(({ id, name, subtitle, keys }) => {
+      const isShared = groups.some((g) => g.id !== id && g.name === name);
+      return { id, name: isShared && subtitle ? `${name}, ${subtitle}` : name, keys };
+    })
+    .sort((a, b) => b.keys.length - a.keys.length);
+}
+
 const STAR_WARS_LOADING_PHRASES = [
   "Consulting tactical battle droid databanks...",
   "Calibrating deflector shields for opening mulligan...",
@@ -120,6 +144,20 @@ const STAR_WARS_LOADING_PHRASES = [
   "Aligning Kyber crystals with leadership deployment turn...",
   "Calculating hyperdrive jump coordinates for initiative seize..."
 ];
+
+function GradePoints(props: { points?: string[]; bulletClass: string; emptyText: string }) {
+  const { points = [], bulletClass, emptyText } = props;
+  if (points.length === 0) return <p className="text-xs text-slate-500 italic">{emptyText}</p>;
+  return (
+    <ul className="space-y-1.5">
+      {points.map((point, i) => (
+        <li key={i} className="text-xs text-slate-300 flex items-start gap-2">
+          <span className={`${bulletClass} font-bold`}>•</span> <span>{point}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function DeckGrader() {
   const [fetchStats] = useState({ 
@@ -135,6 +173,11 @@ export default function DeckGrader() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedPreset, setSelectedPreset] = useState<string>(defaultKey);
+  const presetGroups = useMemo(
+    () => groupPresets(metaDecks, resolvedCards),
+    [metaDecks, resolvedCards]
+  );
+  const selectedGroup = presetGroups.find((group) => group.keys.includes(selectedPreset));
   const [selectedMetaDeck, setSelectedMetaDeck] = useState<any>(() =>
     defaultKey ? metaDecks[defaultKey] ?? null : null
   );
@@ -359,6 +402,11 @@ export default function DeckGrader() {
     return computeMetaTargetCurves(metaDecks, resolvedCards);
   }, [metaDecks, resolvedCards]);
 
+  const metaStats = useMemo(
+    () => buildMetaStats(metaDecks, resolvedCards),
+    [metaDecks, resolvedCards]
+  );
+
   const analysis = useMemo(
     () =>
       analyzeDeck(
@@ -368,7 +416,8 @@ export default function DeckGrader() {
         metaTargetData,
         currentDeck.base,
         currentDeck.side,
-        currentDeck.leader
+        currentDeck.leader,
+        metaStats
       ),
     [
       currentDeck.main,
@@ -378,6 +427,7 @@ export default function DeckGrader() {
       allAspects,
       resolvedCards,
       metaTargetData,
+      metaStats,
     ]
   );
 
@@ -440,7 +490,12 @@ const mainDeckPool = useMemo(
     [currentDeck.side, resolvedCards]
   );
 
+  // Counts grading runs, so that a slow reply can't land on a different deck.
+  const aiRun = useRef(0);
+
   useEffect(() => {
+    aiRun.current++;
+    setIsAnalyzing(false);
     setAiAnalysis(null);
     setAiSource(null);
     setAiError(null);
@@ -456,39 +511,46 @@ const mainDeckPool = useMemo(
     [analysis.parsedCards, resolvedSideCards]
   );
 
-  // Execute AI Coach Analysis via Edge /api/coach with graceful heuristic fallback
+  // Grade and coach the deck with /api/coach. Without Gemini there is no grade,
+  // only the built-in general advice.
+  const canGrade = !isAnalyzing && !analysis.invalidReason && !aiAnalysis?.grade;
+  const grade = aiAnalysis?.grade;
+  const gradeStatus = analysis.invalidReason
+    ? 'Not valid'
+    : isAnalyzing
+      ? 'Grading'
+      : aiSource === 'heuristic'
+        ? 'Unavailable'
+        : 'Not graded';
+
+  const pointsPlaceholder = grade
+    ? 'None found.'
+    : analysis.invalidReason
+      ? 'This deck can\'t be graded.'
+      : isAnalyzing
+        ? 'Grading...'
+        : aiSource === 'heuristic'
+          ? 'Grading is unavailable right now.'
+          : 'Grade this deck to see these.';
+
   const runAiAnalysis = async () => {
+    if (analysis.invalidReason) return;
+    const run = ++aiRun.current;
     setIsAnalyzing(true);
     setActiveTab('ai');
     setAiError(null);
-    setAiSource(null)
-
-    setTimeout(() => {
-      document.getElementById('tabs-section')?.scrollIntoView({ behavior: 'smooth' });
-    }, 50);
-
-    const payload = {
-      archetype: analysis.inferredArchetype,
-      leader: leaderName + ' - ' + leaderSubtitle + " (" + leaderRawId + ")",
-      base: baseName + ' - ' + baseSubtitle + " (" + baseRawId + ")",
-      aspects: allAspects,
-      totalCards: analysis.totalCards,
-      avgUnitCost: analysis.avgUnitCost,
-      groundRatio: analysis.groundRatio,
-      spaceRatio: analysis.spaceRatio,
-      curve: analysis.curve,
-      deck: currentDeck,
-    };
+    setAiSource(null);
 
     try {
       const res = await fetch('/api/coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(150000),
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ deck: currentDeck }),
       });
 
       const data = await res.json().catch(() => ({}));
+      if (run !== aiRun.current) return;
       if (res.ok && data.success && data.analysis && data.source === 'gemini') {
         setAiAnalysis(data.analysis);
         setAiSource('gemini');
@@ -502,8 +564,9 @@ const mainDeckPool = useMemo(
         setAiError(null);
       }
     } catch (err: any) {
+      if (run !== aiRun.current) return;
       if (err?.name === 'TimeoutError') {
-        setAiError("AI inference timed out after 15s — fell back to Edge Heuristic Engine");
+        setAiError("The AI took too long to answer. Try again in a minute.");
       } else {
         setAiError(err?.message || "Could not reach edge /api/coach endpoint");
       }
@@ -571,22 +634,42 @@ const mainDeckPool = useMemo(
             <Swords size={15} className="text-amber-400" /> Loaded Meta Archetypes (from Cache):
           </label>
           <div className="flex flex-wrap gap-2.5">
-            {presetKeys.length > 0 ? presetKeys.map((key) => (
+            {presetGroups.length > 0 ? presetGroups.map(({ id, name, keys }) => (
               <button
-                key={key}
-                onClick={() => handleSelectPreset(key)}
+                key={id}
+                onClick={() => handleSelectPreset(keys[0])}
                 className={`px-3.5 py-2 rounded-xl font-medium text-xs transition-all flex items-center gap-2 cursor-pointer ${
-                  selectedPreset === key 
+                  keys.includes(selectedPreset)
                     ? 'bg-cyan-600 text-slate-950 font-bold shadow-lg shadow-cyan-950/50 ring-2 ring-cyan-400/50 scale-[1.02]' 
                     : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700/80 border border-slate-700/60 hover:border-slate-600'
                 }`}
               >
-                {metaDecks[key].metadata?.name || key}
+                {name}
+                {keys.length > 1 && <span className="opacity-70">{keys.length}</span>}
               </button>
             )) : (
               <p className="text-xs text-gray-500 italic">No cached meta decks found.</p>
             )}
           </div>
+          {selectedGroup && selectedGroup.keys.length > 1 && (
+            <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              Top 8 list:
+              <select
+                value={selectedPreset}
+                onChange={(e) => handleSelectPreset(e.target.value)}
+                className="min-w-0 max-w-full bg-slate-950/90 border border-slate-800/90 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+              >
+                {selectedGroup.keys.map((key) => {
+                  const { author, record, date } = metaDecks[key].metadata ?? {};
+                  return (
+                    <option key={key} value={key}>
+                      {[author, record, date].filter(Boolean).join(' · ') || key}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          )}
         </section>
 
         {/* TOP DECK SCORE OVERVIEW & INFERRED ARCHETYPE BANNER */}
@@ -636,11 +719,11 @@ const mainDeckPool = useMemo(
             <div className="flex flex-col sm:flex-row gap-2">
               <button 
                 onClick={runAiAnalysis}
-                disabled={isAnalyzing}
+                disabled={!canGrade}
                 className="flex-1 py-3 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-slate-950 font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/30 transition-all text-xs tracking-wide cursor-pointer"
               >
                 <Cpu size={16} className={isAnalyzing ? "animate-spin" : ""} />
-                {isAnalyzing ? "Analyzing Deck Profile..." : "Run AI Analysis"}
+                {isAnalyzing ? "Grading..." : aiAnalysis?.grade ? "Graded" : "Grade This Deck"}
               </button>
               <button
                 type="button"
@@ -659,12 +742,13 @@ const mainDeckPool = useMemo(
             <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5 w-full min-w-0">
                 <div className={`w-20 h-20 rounded-2xl border-2 flex flex-col items-center justify-center font-black shadow-lg shrink-0 ${
-                  analysis.grade === 'S' ? 'text-cyan-400 border-cyan-500/50 bg-cyan-950/40 shadow-cyan-950/50' :
-                  analysis.grade === 'A' ? 'text-emerald-400 border-emerald-500/50 bg-emerald-950/30 shadow-emerald-950/50' :
+                  !grade ? 'text-slate-400 border-slate-700 bg-slate-950/40' :
+                  grade === 'S' ? 'text-cyan-400 border-cyan-500/50 bg-cyan-950/40 shadow-cyan-950/50' :
+                  grade === 'A' ? 'text-emerald-400 border-emerald-500/50 bg-emerald-950/30 shadow-emerald-950/50' :
                   'text-amber-400 border-amber-500/50 bg-amber-950/30 shadow-amber-950/50'
                 }`}>
-                  <span className="text-4xl tracking-tighter leading-none">{analysis.grade}</span>
-                  <span className="text-[10px] opacity-80 uppercase tracking-widest mt-1">Grade</span>
+                  <span className={`text-4xl tracking-tighter leading-none ${isAnalyzing ? 'animate-pulse' : ''}`}>{grade ?? '–'}</span>
+                  <span className={`text-[10px] opacity-80 uppercase mt-1 ${grade ? 'tracking-widest' : ''}`}>{grade ? 'Grade' : gradeStatus}</span>
                 </div>
 
                 <div className="space-y-2 min-w-0 flex-1 w-full">
@@ -679,6 +763,10 @@ const mainDeckPool = useMemo(
                       </span>
                     )}
                   </div>
+
+                  {analysis.invalidReason && (
+                    <p className="text-xs text-red-300 font-semibold">{analysis.invalidReason}</p>
+                  )}
 
                   {/* LEADER & BASE DETAILS */}
                   <div className="space-y-1 text-xs">
@@ -802,9 +890,11 @@ const mainDeckPool = useMemo(
 
                   {/* STATS ROW */}
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-slate-800/60">
-                    <div className="text-xs text-slate-300">
-                      Score: <span className="font-bold text-cyan-400 text-sm">{analysis.score}/100</span>
-                    </div>
+                    {grade && (
+                      <div className="text-xs text-slate-300">
+                        Score: <span className="font-bold text-cyan-400 text-sm">{aiAnalysis.score}/100</span>
+                      </div>
+                    )}
                     <div className="text-xs text-slate-300">
                       Avg Unit Cost: <span className="font-bold text-white text-sm">{analysis.avgUnitCost}</span>
                     </div>
@@ -814,6 +904,11 @@ const mainDeckPool = useMemo(
                     <div className="text-xs text-slate-300">
                       Out of Aspect: <span className="font-bold text-emerald-400 text-sm">{analysis.outOfAspect}</span>
                     </div>
+                    {analysis.provenPercent !== null && (
+                      <div className="text-xs text-slate-300" title={`Share of the main deck that appears in ${metaStats.deckCount} recent top 8 decks`}>
+                        Tournament-Proven: <span className="font-bold text-cyan-400 text-sm">{analysis.provenPercent}%</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* FORMAT LEGALITY */}
@@ -874,36 +969,20 @@ const mainDeckPool = useMemo(
               </div>
             </div>
 
-            {/* WARNINGS & BONUSES GRID */}
+            {/* STRENGTHS & WEAKNESSES FROM THE AI GRADE */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-5 space-y-2.5 shadow-lg">
                 <h3 className="text-xs font-semibold text-emerald-400 uppercase tracking-wider flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4" /> Tactical Strengths
+                  <CheckCircle2 className="w-4 h-4" /> Strengths
                 </h3>
-                <ul className="space-y-1.5">
-                  {analysis.bonuses.map((b, i) => (
-                    <li key={i} className="text-xs text-slate-300 flex items-start gap-2">
-                      <span className="text-emerald-500 font-bold">•</span> <span>{b}</span>
-                    </li>
-                  ))}
-                </ul>
+                <GradePoints points={aiAnalysis?.strengths} bulletClass="text-emerald-500" emptyText={pointsPlaceholder} />
               </div>
 
               <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800/80 rounded-2xl p-5 space-y-2.5 shadow-lg">
                 <h3 className="text-xs font-semibold text-amber-400 uppercase tracking-wider flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4" /> Inference Warnings
+                  <AlertTriangle className="w-4 h-4" /> Weaknesses
                 </h3>
-                {analysis.warnings.length === 0 ? (
-                  <p className="text-xs text-emerald-400 italic">No curve anomalies detected for this archetype.</p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {analysis.warnings.map((w, i) => (
-                      <li key={i} className="text-xs text-slate-300 flex items-start gap-2">
-                        <span className="text-amber-500 font-bold">•</span> <span>{w}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <GradePoints points={aiAnalysis?.weaknesses} bulletClass="text-amber-500" emptyText={pointsPlaceholder} />
               </div>
             </div>
           </div>
@@ -1134,7 +1213,7 @@ const mainDeckPool = useMemo(
                       </button>
                     </div>
                     <p className="leading-relaxed">
-                      Target curve numbers are computed dynamically by classifying cached top-8 tournament decklists from <code className="text-cyan-300">meta-decks.json</code> into archetypes based on their early game card count (1 & 2 drops) and average unit cost.
+                      Target curve numbers are computed dynamically by classifying cached top-8 tournament decklists from <code className="text-cyan-300">meta-decks-v2.json</code> into archetypes based on their early game card count (1 & 2 drops) and average unit cost.
                     </p>
                     <p className="leading-relaxed text-slate-400">
                       When tournament lists are present, their cost distributions are averaged to establish a real-world meta baseline. If no matching archetype decks are in cache, the system falls back to standard 50-card competitive curve targets (e.g., Aggro Rush prioritizes 18+ 1-2 drops, Hard Control favors 12+ 5+ bombs).
@@ -1342,15 +1421,17 @@ const mainDeckPool = useMemo(
                   </div>
                   <button 
                     onClick={runAiAnalysis} 
-                    disabled={isAnalyzing} 
+                    disabled={!canGrade}
                     className="bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold px-3.5 py-2 rounded-xl text-xs transition shadow-md cursor-pointer flex items-center gap-1.5"
                   >
                     <Cpu size={14} className={isAnalyzing ? "animate-spin" : ""} />
                     {isAnalyzing
-                      ? "Analyzing..."
-                      : aiAnalysis
-                        ? "Refresh Analysis"
-                        : "Run AI Analysis"}
+                      ? "Grading..."
+                      : aiAnalysis?.grade
+                        ? "Graded"
+                        : aiSource === 'heuristic'
+                          ? "Try Again"
+                          : "Grade This Deck"}
                   </button>
                 </div>
 
@@ -1358,7 +1439,7 @@ const mainDeckPool = useMemo(
                   <div className="bg-red-950/60 border border-red-800/80 rounded-xl p-3.5 text-xs text-red-200 flex items-start gap-2.5 shadow-md">
                     <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                     <div className="space-y-0.5">
-                      <span className="font-bold text-red-300 block">Gemini API Error (fell back to Edge Heuristics):</span>
+                      <span className="font-bold text-red-300 block">Grading unavailable. General advice is shown instead.</span>
                       <p className="text-[11px] text-red-200/90 leading-relaxed font-mono">{aiError}</p>
                     </div>
                   </div>
@@ -1409,6 +1490,7 @@ const mainDeckPool = useMemo(
                                 <span className="text-red-300">{p.out}</span>
                                 <span className="text-emerald-300">{p.in}</span>
                               </div>
+                              {p.reason && <p className="text-[11px] text-slate-400">{p.reason}</p>}
                             </div>
                           ))}
                         </div>
@@ -1439,7 +1521,7 @@ const mainDeckPool = useMemo(
                   </div>
                 ) : (
                   <div className="bg-slate-950/90 p-8 rounded-2xl border border-slate-800/90 text-center space-y-2">
-                    <p className="text-xs text-slate-400">Click &quot;Run AI Analysis&quot; above to generate strategic advice for this deck.</p>
+                    <p className="text-xs text-slate-400">{analysis.invalidReason ?? 'Press "Grade This Deck" for a grade and advice from the AI coach.'}</p>
                   </div>
                 )}
               </div>
