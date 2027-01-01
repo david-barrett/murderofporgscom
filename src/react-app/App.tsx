@@ -1,19 +1,34 @@
+import { lazy } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { SiteLayout } from "./layout/SiteLayout";
-import { BlogIndexPage } from "./pages/BlogIndexPage";
-import { BlogPostPage } from "./pages/BlogPostPage";
-import { BlogTagPage } from "./pages/BlogTagPage";
-import { DebugStatsPage } from "./pages/DebugStatsPage";
 import { HomePage } from "./pages/HomePage";
-import { LinksPage } from "./pages/LinksPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
-import { AssetsPage } from "./pages/AssetsPage";
-import DeckGrader from "./pages/DeckGrader";
-import SharedDeckPage from "./pages/SharedDeckPage";
-import SynergyFinderPage from "./pages/SynergyFinderPage";
-import WrappedPage from "./pages/WrappedPage";
 
 import "./App.css";
+
+// Loaded on demand, so the card database only downloads with the pages that use it.
+const BlogIndexPage = lazy(() =>
+	import("./pages/BlogIndexPage").then((m) => ({ default: m.BlogIndexPage })),
+);
+const BlogPostPage = lazy(() =>
+	import("./pages/BlogPostPage").then((m) => ({ default: m.BlogPostPage })),
+);
+const BlogTagPage = lazy(() =>
+	import("./pages/BlogTagPage").then((m) => ({ default: m.BlogTagPage })),
+);
+const DebugStatsPage = lazy(() =>
+	import("./pages/DebugStatsPage").then((m) => ({ default: m.DebugStatsPage })),
+);
+const LinksPage = lazy(() =>
+	import("./pages/LinksPage").then((m) => ({ default: m.LinksPage })),
+);
+const AssetsPage = lazy(() =>
+	import("./pages/AssetsPage").then((m) => ({ default: m.AssetsPage })),
+);
+const DeckGrader = lazy(() => import("./pages/DeckGrader"));
+const SharedDeckPage = lazy(() => import("./pages/SharedDeckPage"));
+const SynergyFinderPage = lazy(() => import("./pages/SynergyFinderPage"));
+const WrappedPage = lazy(() => import("./pages/WrappedPage"));
 
 export default function App() {
 	return (

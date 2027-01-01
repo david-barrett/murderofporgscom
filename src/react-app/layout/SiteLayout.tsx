@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useOutlet } from "react-router-dom";
 import { ChevronDown } from "lucide-react";
 import mopLogo from "../assets/mop_logo.jpeg";
@@ -116,7 +116,19 @@ export function SiteLayout() {
 				</div>
 			</header>
 			<main className="main-content">
-				{outlet ? <div className="route-outlet">{outlet}</div> : null}
+				{outlet ? (
+					<div className="route-outlet">
+						<Suspense
+							fallback={
+								<p className="py-16 text-center text-xs text-slate-400" role="status">
+									Loading...
+								</p>
+							}
+						>
+							{outlet}
+						</Suspense>
+					</div>
+				) : null}
 			</main>
 		</div>
 	);

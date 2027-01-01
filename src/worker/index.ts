@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { callGeminiWithTrace, generateHexId } from "../gemini"
+import { parseCoachAnalysis, parseSynergyAnalysis } from "../lib/aiResponses"
 import { Deck } from "../lib/decks"
 import { filterLegalSynergyPool, type SynergyFormat } from "../lib/synergyFinder"
 
@@ -514,25 +515,19 @@ ${sanitizedDeck ? JSON.stringify(sanitizedDeck) : "N/A"}
 			);
 		}
 
-		let parsed: any;
-		try {
-			const clean = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-			parsed = JSON.parse(clean);
-		} catch {
-			parsed = {
-				summary: rawContent,
-				mulligan: ["Review opening hand for turn 1-2 plays."],
-				tactics: ["Deploy leader on-curve for maximum tempo."],
-				sideboardPlan: [],
-				suggestedChanges: [],
-			};
+		const analysis = parseCoachAnalysis(rawContent);
+		if (!analysis) {
+			return c.json(
+				{ success: false, configured: true, error: "Model returned unusable coaching output." },
+				502,
+			);
 		}
 
 		return c.json({
 			success: true,
 			configured: true,
 			source: "gemini",
-			analysis: parsed,
+			analysis,
 		});
 	} catch (e: any) {
 		return c.json(
@@ -681,13 +676,10 @@ ${compactPool}
 			);
 		}
 
-		let parsed: any;
-		try {
-			const clean = rawContent.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
-			parsed = JSON.parse(clean);
-		} catch {
+		const analysis = parseSynergyAnalysis(rawContent, candidates);
+		if (!analysis) {
 			return c.json(
-				{ success: false, configured: true, error: "Model returned non-JSON synergy output." },
+				{ success: false, configured: true, error: "Model returned unusable synergy output." },
 				502,
 			);
 		}
@@ -696,7 +688,7 @@ ${compactPool}
 			success: true,
 			configured: true,
 			source: "gemini",
-			analysis: parsed,
+			analysis,
 		});
 	} catch (e: any) {
 		return c.json(

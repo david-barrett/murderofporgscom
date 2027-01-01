@@ -8,7 +8,7 @@ import {
   renderDeckImages,
   revokeDeckImages,
 } from "../../lib/deckImage";
-import mopAltLogo from "../assets/mop_alt_logo.jpeg";
+import mopAltLogo from "../../../content/blog/assets/mop_alt_logo.jpeg";
 
 interface DeckShareModalProps {
   open: boolean;

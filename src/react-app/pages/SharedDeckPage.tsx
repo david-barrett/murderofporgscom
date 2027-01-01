@@ -10,7 +10,7 @@ import {
   renderDeckImages,
   revokeDeckImages,
 } from "../../lib/deckImage";
-import mopAltLogo from "../assets/mop_alt_logo.jpeg";
+import mopAltLogo from "../../../content/blog/assets/mop_alt_logo.jpeg";
 import cardCache from "../../data/card-cache.json";
 
 const CACHE = (cardCache || {}) as CardCache;

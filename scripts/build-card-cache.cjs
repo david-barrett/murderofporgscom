@@ -4,6 +4,9 @@ const path = require('path');
 
 const PREVIEW_SETS = ['SKY'];
 
+// Used by `npm run build`: if the download fails, build with the committed cache.
+const ALLOW_STALE = process.argv.includes('--allow-stale');
+
 async function fetchJson(url) {
   const response = await fetch(url);
   if (!response.ok) {
@@ -54,14 +57,16 @@ async function buildSetsCache(dir) {
 
 async function buildCache() {
   console.log("Fetching full card database from SWUDB API...");
+  const dir = path.join(__dirname, '../src/data');
+  const cachePath = path.join(dir, 'card-cache.json');
   try {
-    const dir = path.join(__dirname, '../src/data');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
     await buildSetsCache(dir);
 
     const cardsArray = await fetchCards('https://api.swu-db.com/cards/search?q=*');
 
+    const failedPreviewSets = new Set();
     for (const setCode of PREVIEW_SETS) {
       const previewUrl = `https://api.swu-db.com/cards/search?q=set:${setCode}&format=json&order=setnumber`;
       try {
@@ -70,6 +75,7 @@ async function buildCache() {
         cardsArray.push(...previewCards);
       } catch (previewErr) {
         console.warn(`Warning: Failed to fetch preview set ${setCode}:`, previewErr.message);
+        failedPreviewSets.add(setCode);
       }
     }
 
@@ -79,6 +85,13 @@ async function buildCache() {
     }
 
     const cacheMap = {};
+    if (failedPreviewSets.size > 0 && fs.existsSync(cachePath)) {
+      // Keep the preview cards we already have rather than dropping them.
+      const existing = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      for (const [key, card] of Object.entries(existing)) {
+        if (failedPreviewSets.has(String(card.set).toUpperCase())) cacheMap[key] = card;
+      }
+    }
     cardsArray.forEach(card => {
       // Handle potential casing differences from the API (e.g. Set vs set, Number vs number)
       const set = card.set || card.Set;
@@ -105,9 +118,13 @@ async function buildCache() {
       };
     });
 
-    fs.writeFileSync(path.join(dir, 'card-cache.json'), JSON.stringify(cacheMap, null, 2));
+    fs.writeFileSync(cachePath, JSON.stringify(cacheMap, null, 2));
     console.log(`Successfully cached ${Object.keys(cacheMap).length} cards to src/data/card-cache.json`);
   } catch (err) {
+    if (ALLOW_STALE && fs.existsSync(cachePath)) {
+      console.warn("Warning: card download failed, using the committed card cache:", err.message);
+      return;
+    }
     console.error("Failed to build offline card cache:", err);
     process.exit(1);
   }
