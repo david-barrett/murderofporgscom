@@ -24,6 +24,13 @@ export const COACH_PROMPT_VERSION = 1;
 
 const COACH_POOL_SIZE = 80;
 
+// Shared by both prompts, so card comments read the same on every page. Changing
+// either one changes the coach prompt, so raise COACH_PROMPT_VERSION too.
+const cardCommentStyle = (content: string) =>
+  `In one sentence of up to 20 words, say ${content}. Be specific to this deck and its leader, and don't just repeat the card text.`;
+const CARD_TEXT_RULE =
+  "Base every claim on the card text given here. Don't rely on memory for what a card does.";
+
 const text = { type: "STRING" };
 const textList = { type: "ARRAY", items: text };
 const cardRefs = {
@@ -209,7 +216,7 @@ Use judgement, not a checklist:
 - tactics: exactly 3 short notes: when and how to deploy the leader, how to split ground and space, and how to use resources each round.
 - sideboardPlan: one entry each for "vs. Aggro", "vs. Control" and "vs. Midrange". List the cards to take out and bring in, and a one-sentence reason.
 - suggestedChanges: up to 3 main deck swaps, most useful first, each with a one-sentence reason. Return an empty list if the deck doesn't need any.
-- cardComments: one entry for every card in the main deck and sideboard. In one sentence of up to 20 words, say what the card does for this deck, or why it is out of place. Be specific to this deck and its leader, and don't just repeat the card text.
+- cardComments: one entry for every card in the main deck and sideboard. ${cardCommentStyle("what the card does for this deck, or why it is out of place")}
 
 ## Rules for card swaps
 - Cards in "out" and "cut" must be in the main deck, with no more copies than it has.
@@ -221,7 +228,7 @@ Use judgement, not a checklist:
 - Cards in "add" must come from the card pool.
 - Every swap adds as many cards as it removes. The limit is 3 copies per card across the main deck and sideboard, unless the card says otherwise.
 - Use the card names exactly as written here.
-- Base every claim on the card text given here. Don't rely on memory for what a card does.
+- ${CARD_TEXT_RULE}
 - A card costs 2 more for each of its aspect icons that the leader and base don't have. It is still legal.
 - Never advise skipping resources before the leader can be deployed.
 
@@ -310,7 +317,7 @@ How to fill in each field:
 - recommendedCards: 17 to 20 different cards, and about 50 cards counting copies.
   - role: "Early Curve", "Core Synergy", "Interaction" or "Finisher".
   - copies: 3 for cards you want every game, 2 for situational or expensive ones, 1 rarely.
-  - reason: one sentence based on the card's text and the leader's abilities.
+  - reason: ${cardCommentStyle("why you picked the card and how it works with the leader")}
 
 Rules:
 - Only use cards from the card pool, with their exact id and name.
@@ -320,7 +327,7 @@ Rules:
       : "Follow the typical curve below for the plan you chose, and no other."
   } Include enough cheap plays and some removal.
 - Cards that win tournaments are a strong signal, but choose a less played card when it clearly works better with this leader.
-- Base every reason on the card text given here. Don't rely on memory for what a card does.
+- ${CARD_TEXT_RULE}
 
 ## Leader
 ${getTitle(leader)} | ${(leader.aspects ?? []).join(", ") || "no aspects"} | ${(leader.traits ?? []).join(", ") || "no traits"} | deploys at ${leader.cost ?? "?"} resources

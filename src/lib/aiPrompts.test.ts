@@ -23,6 +23,13 @@ describe("buildCoachPrompt", () => {
     expect(prompt).toContain(`recent Premier top 8 decks: ${analysis.provenPercent}%`);
     for (const card of deck.main) expect(prompt).toContain(card.name);
     expect(prompt).not.toMatch(/undefined|NaN|\[object/);
+    // If this wording changes, raise COACH_PROMPT_VERSION.
+    expect(prompt).toContain(
+      "- cardComments: one entry for every card in the main deck and sideboard. In one sentence of up to 20 words, say what the card does for this deck, or why it is out of place. Be specific to this deck and its leader, and don't just repeat the card text.\n"
+    );
+    expect(prompt).toContain(
+      "- Base every claim on the card text given here. Don't rely on memory for what a card does.\n"
+    );
 
     const pool = getCoachCardPool(params);
     expect(pool).toHaveLength(80);
@@ -43,6 +50,9 @@ describe("buildSynergyPrompt", () => {
       leader, baseColor, baseOptions: {}, format: "premier", candidates, metaStats,
     });
     expect(prompt).toContain("top 8 decks with this leader");
+    expect(prompt).toContain(
+      "- reason: In one sentence of up to 20 words, say why you picked the card and how it works with the leader. Be specific to this deck and its leader, and don't just repeat the card text.\n"
+    );
     expect(prompt).toContain(`${candidates[0].id} | ${candidates[0].name}`);
     expect(prompt).not.toMatch(/undefined|NaN|\[object/);
   });
