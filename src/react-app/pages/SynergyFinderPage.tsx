@@ -97,6 +97,8 @@ interface BuiltDeckView {
   result: BuiltDeckResult;
   deck: Deck;
   token: string | null;
+  /** Why the AI chose the base. */
+  baseReason?: string;
 }
 
 function createDeckView(result: BuiltDeckResult, deck: Deck): BuiltDeckView {
@@ -349,6 +351,7 @@ export default function SynergyFinderPage() {
       selectedSet,
       leader: selectedLeader,
       metaStats: META_STATS,
+      recommendedBaseId: analysis.recommendedBase?.id,
     });
     const toEntry = (c: { id: string; count: number }) => ({ id: c.id, count: c.count });
     const deck = parseSWUDBDeck(
@@ -362,7 +365,11 @@ export default function SynergyFinderPage() {
     );
     if (from === "gemini") deck.builtByAi = true;
     const view = createDeckView(deckResult, deck);
-    setBuilt(view);
+    const { recommendedBase } = analysis;
+    setBuilt({
+      ...view,
+      baseReason: recommendedBase?.id === baseId ? recommendedBase.reason : undefined,
+    });
     updateAddress(view.token);
     setTab("deck");
     setReveal({ always: true });
@@ -976,6 +983,9 @@ export default function SynergyFinderPage() {
                               .join(" · ")}
                           </span>
                         </div>
+                        {built.baseReason && (
+                          <p className="text-[11px] text-slate-400">Why this base: {built.baseReason}</p>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <button

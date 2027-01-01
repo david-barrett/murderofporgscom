@@ -141,6 +141,20 @@ describe("parseSynergyAnalysis", () => {
     expect(parsed?.synergyThemes).toEqual([{ theme: "Ambush", explanation: "" }]);
   });
 
+  it("keeps the base only if it was one of those offered", () => {
+    const parse = (id: string) =>
+      parseSynergyAnalysis(
+        JSON.stringify({
+          recommendedCards: [rec("SOR_010", "Darth Vader")],
+          recommendedBase: { id, reason: "Most HP." },
+        }),
+        pool,
+        [{ id: "SOR_029" }]
+      )?.recommendedBase;
+    expect(parse("sor_29")).toEqual({ id: "SOR_029", reason: "Most HP." });
+    expect(parse("LOF_029")).toBeUndefined();
+  });
+
   it("returns null when nothing is usable", () => {
     expect(parseSynergyAnalysis("not json", pool)).toBeNull();
     expect(

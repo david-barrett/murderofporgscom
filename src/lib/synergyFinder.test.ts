@@ -13,6 +13,7 @@ import {
   getBasePlanetsFromCache,
   getLeadersFromCache,
   hasNextPremierPool,
+  getBaseOptions,
   pickLegalBase,
 } from "./synergyFinder";
 
@@ -462,5 +463,57 @@ describe("describeLinkedDeck", () => {
     });
     expect(Object.values(cardComments).length).toBeGreaterThan(0);
     expect(Object.values(cardComments).join()).not.toContain("Synergy pick");
+  });
+});
+
+describe("choosing a base", () => {
+  const cache = cardCache as CardCache;
+  const metaStats = buildMetaStats(metaDecks, cache);
+  const leaders = getLeadersFromCache(cache);
+  const params = (leaderId: string, baseColor: string, options = {}) => ({
+    cardCache: cache, baseColor, format: "eternal" as const, metaStats,
+    leader: leaders.find((l) => l.id === leaderId)!, ...options,
+  });
+  const isForce = (id: string) => /the force is with you/i.test(cache[id].text ?? "");
+
+  it("gives a leader without top 8 decks a plain base with the most HP", () => {
+    // Kazuda. Other leaders' Cunning decks use Crystal Caves, a Force base.
+    const base = cache[pickLegalBase(params("JTL_018", "Cunning"))];
+    expect(base.text ?? "").toBe("");
+    expect(Number(base.hp)).toBe(30);
+  });
+
+  it("follows the leader's own top 8 decks", () => {
+    expect(cache[pickLegalBase(params("LOF_002", "Cunning"))].name).toBe("Crystal Caves");
+    expect(cache[pickLegalBase(params("HMW_014", "Command"))].name).toBe("Imperial Command Complex");
+  });
+
+  it("keeps to the Force and planet options", () => {
+    const force = params("JTL_018", "Cunning", { useForce: true });
+    expect(isForce(pickLegalBase(force))).toBe(true);
+    expect(getBaseOptions({ ...force, pool: [] }).every((b) => isForce(b.id))).toBe(true);
+    const planet = params("JTL_018", "Cunning", { basePlanet: "Tatooine" });
+    expect(cache[pickLegalBase(planet)].subtitle).toBe("Tatooine");
+  });
+
+  it("uses the AI's base if it fits, and ignores any other", () => {
+    const pick = (recommendedBaseId?: string, options = {}) =>
+      pickLegalBase({ ...params("JTL_018", "Cunning", options), recommendedBaseId });
+    expect(pick("TWI_028")).toBe("TWI_028");
+    expect(pick("SOR_020")).toBe(pick()); // a Vigilance base
+    expect(pick("XXX_999")).toBe(pick());
+    expect(isForce(pick("TWI_028", { useForce: true }))).toBe(true);
+  });
+
+  it("offers each ability once, and a planet only when a card cares about it", () => {
+    const options = (pool: Array<{ text: string }>) =>
+      getBaseOptions({ ...params("JTL_018", "Cunning"), pool });
+    const plain = options([]).filter((b) => !b.text);
+    expect(plain).toHaveLength(1);
+    expect(plain[0].hp).toBe(30);
+    expect(new Set(options([]).map((b) => b.text)).size).toBe(options([]).length);
+    const withPlanet = options([{ text: "While you control a Tatooine base, draw a card." }]);
+    expect(withPlanet.filter((b) => !b.text).map((b) => b.planet)).toContain("Tatooine");
+    expect(withPlanet.filter((b) => !b.text)).toHaveLength(2);
   });
 });

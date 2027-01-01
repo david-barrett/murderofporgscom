@@ -5,7 +5,7 @@ import { buildCoachPrompt, buildSynergyPrompt, getCoachCardPool } from "./aiProm
 import { type CardCache, type RawDeck, parseMetaDeck } from "./decks";
 import { analyzeDeck, findCardData } from "./deckGrader";
 import { buildMetaStats } from "./metaStats";
-import { filterLegalSynergyPool } from "./synergyFinder";
+import { filterLegalSynergyPool, getBaseOptions } from "./synergyFinder";
 
 const cache = cardCache as CardCache;
 const saved = metaDecks as Record<string, RawDeck>;
@@ -47,9 +47,13 @@ describe("buildSynergyPrompt", () => {
     const candidates = filterLegalSynergyPool({
       cardCache: cache, leader, baseAspect: baseColor, format: "premier", metaStats, maxCandidates: 450,
     });
-    const prompt = buildSynergyPrompt({
-      leader, baseColor, baseOptions: {}, format: "premier", candidates, metaStats,
+    const bases = getBaseOptions({
+      cardCache: cache, leader, baseColor, format: "premier", metaStats, pool: candidates,
     });
+    const prompt = buildSynergyPrompt({
+      leader, baseColor, baseOptions: {}, format: "premier", candidates, bases, metaStats,
+    });
+    for (const base of bases) expect(prompt).toContain(`${base.id} | ${base.name}`);
     expect(prompt).toContain("top 8 decks with this leader");
     expect(prompt).toContain(
       "- reason: In one sentence of up to 20 words, say why you picked the card and how it works with the leader. Be specific to this deck and its leader, and don't just repeat the card text.\n"

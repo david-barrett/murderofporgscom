@@ -237,11 +237,13 @@ export function parseCoachAnalysis(raw: string, check?: CoachCheck): AiCoachAnal
 
 /**
  * Returns null if no recommended card is in the pool. Cards are matched by ID,
- * then by name, and always come back with the pool's own ID and name.
+ * then by name, and always come back with the pool's own ID and name. The base
+ * is left out unless it is one of those offered.
  */
 export function parseSynergyAnalysis(
   raw: string,
-  pool: ReadonlyArray<{ id: string; name: string }>
+  pool: ReadonlyArray<{ id: string; name: string }>,
+  bases: ReadonlyArray<{ id: string }> = []
 ): SynergyAnalysisResult | null {
   const data = parseModelJson(raw);
   if (!isFields(data)) return null;
@@ -268,10 +270,13 @@ export function parseSynergyAnalysis(
   if (recommendedCards.length === 0) return null;
 
   const recommendedBaseColor = toText(data.recommendedBaseColor);
+  const [choice] = toRows([data.recommendedBase], ["id", "reason"], ["id"]);
+  const base = choice && bases.find((b) => b.id === normalizeCardId(choice.id));
   return {
     ...(recommendedBaseColor ? { recommendedBaseColor } : {}),
     strategy: toText(data.strategy),
     synergyThemes: toRows(data.synergyThemes, ["theme", "explanation"], ["theme"]),
     recommendedCards,
+    ...(base ? { recommendedBase: { id: base.id, reason: choice.reason } } : {}),
   };
 }

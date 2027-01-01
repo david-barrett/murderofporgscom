@@ -8,7 +8,7 @@ import { getDeckPreview } from "../lib/deckPreview"
 import { readRequestDeck } from "../lib/deckRequest"
 import type { CardCache } from "../lib/decks"
 import { buildMetaStats, type MetaStats } from "../lib/metaStats"
-import { chooseBaseColor, filterLegalSynergyPool, type SynergyFormat } from "../lib/synergyFinder"
+import { chooseBaseColor, filterLegalSynergyPool, getBaseOptions, type SynergyFormat } from "../lib/synergyFinder"
 
 import { addDeckPreviewTags } from "./deckPage"
 import { getDeckKey, readSavedGrade, saveGrade } from "./gradeStore"
@@ -434,8 +434,12 @@ app.post("/api/synergy", async (c) => {
 				? chooseBaseColor({ pool: getPool("Any"), leader: leaderRaw, metaStats: stats })
 				: baseAspect;
 		const candidates = getPool(baseColor);
+		const bases = getBaseOptions({
+			cardCache: cards, baseColor, basePlanet, useForce, format, selectedSet,
+			leader: leaderRaw, metaStats: stats, pool: candidates,
+		});
 		const prompt = buildSynergyPrompt({
-			leader: leaderRaw, baseColor, baseOptions, format, selectedSet, candidates, metaStats: stats,
+			leader: leaderRaw, baseColor, baseOptions, format, selectedSet, candidates, bases, metaStats: stats,
 		});
 
 		const { text: rawContent, errorText: lastErrorText, traceId } =
@@ -455,7 +459,7 @@ app.post("/api/synergy", async (c) => {
 			);
 		}
 
-		const analysis = parseSynergyAnalysis(rawContent, candidates);
+		const analysis = parseSynergyAnalysis(rawContent, candidates, bases);
 		if (!analysis) {
 			return c.json(
 				{ success: false, configured: true, error: "Model returned unusable synergy output." },

@@ -123,6 +123,8 @@ export interface SynergyAnalysisResult {
   strategy: string;
   synergyThemes: SynergyTheme[];
   recommendedCards: SynergyRecommendation[];
+  /** The AI's choice from getBaseOptions. */
+  recommendedBase?: { id: string; reason: string };
 }
 
 /** Exclude Twin Suns sets (e.g. TS, TS26) for standard constructed/draft pools. */
@@ -738,8 +740,17 @@ export function chooseBaseColor(params: {
   return bestColor;
 }
 
-/** Pick a base that is legal in the format, preferring what top 8 decks use. */
-export function pickLegalBase(params: {
+export interface BaseOption {
+  id: string;
+  name: string;
+  planet: string;
+  hp: number;
+  text: string;
+  /** How many of this leader's top 8 decks use it, or one that plays the same. */
+  leaderDecks: number;
+}
+
+interface BaseParams {
   cardCache: CardCache;
   baseColor?: string;
   basePlanet?: string;
@@ -748,18 +759,25 @@ export function pickLegalBase(params: {
   selectedSet?: string;
   leader?: { name?: string; subtitle?: string };
   metaStats?: MetaStats | null;
-}): string {
-  const { cardCache, format, metaStats, leader, useForce = false } = params;
+}
+
+const givesForce = (base: BaseOption) => /the force is with you/i.test(base.text);
+
+/** Every base the deck could use, within the player's Force and planet options. */
+function getLegalBases(params: BaseParams): BaseOption[] {
+  const { cardCache, format, metaStats, leader } = params;
   const color = params.baseColor?.toLowerCase() ?? "";
   const planet = params.basePlanet?.trim().toLowerCase() ?? "";
   const targetSet = params.selectedSet?.trim().toUpperCase() ?? "";
   const todayStr = getTodayIsoDate();
   const leaderKey = leader ? getCardKey(leader) : "";
 
+  // Only this leader's decks count: other leaders want different things from a base.
   const uses = new Map<string, number>();
   for (const d of metaStats?.decks ?? []) {
+    if (d.leaderKey !== leaderKey) continue;
     const key = getCardKey(d.deck.base);
-    uses.set(key, (uses.get(key) ?? 0) + (d.leaderKey === leaderKey ? 10 : 1));
+    uses.set(key, (uses.get(key) ?? 0) + 1);
   }
 
   const isLegal = (raw: RawCard, id: string, inFormat: SynergyFormat) => {
@@ -773,39 +791,80 @@ export function pickLegalBase(params: {
     );
   };
 
-  const findBest = (inFormat: SynergyFormat, needPlanet: boolean): string => {
-    let best = "";
-    let bestScore = -Infinity;
-    for (const [key, raw] of Object.entries(cardCache || {})) {
-      if (!raw || String(raw.type ?? "").toUpperCase() !== "BASE") continue;
+  const list = (inFormat: SynergyFormat): BaseOption[] =>
+    Object.entries(cardCache || {}).flatMap(([key, raw]) => {
+      if (!raw || String(raw.type ?? "").toUpperCase() !== "BASE") return [];
       const id = normalizeCardId(raw.id || key);
-      if (!isLegal(raw, id, inFormat)) continue;
+      if (!isLegal(raw, id, inFormat)) return [];
       const aspects = (Array.isArray(raw.aspects) ? raw.aspects : []).map((a: unknown) =>
         String(a).toLowerCase()
       );
-      if (color && color !== "any" && !aspects.includes(color)) continue;
-      if (needPlanet && String(raw.subtitle ?? "").toLowerCase() !== planet) continue;
-      const text = String(raw.text ?? "");
+      if (color && color !== "any" && !aspects.includes(color)) return [];
+      const text = String(raw.text ?? "").replace(/\s+/g, " ").trim();
       // The builder always makes 50 cards, so these bases would make it illegal or odd.
-      if (/minimum deck size/i.test(text)) continue;
-      const score =
-        (useForce && /the force/i.test(text) ? 10_000 : 0) +
-        (uses.get(getCardKey(raw)) ?? 0) * 10 +
-        Number(raw.hp ?? 0) / 10;
-      if (score > bestScore) {
-        bestScore = score;
-        best = id;
-      }
-    }
-    return best;
-  };
+      if (/minimum deck size/i.test(text)) return [];
+      return {
+        id,
+        name: String(raw.name ?? ""),
+        planet: String(raw.subtitle ?? ""),
+        hp: Number(raw.hp ?? 0),
+        text,
+        leaderDecks: uses.get(getCardKey(raw)) ?? 0,
+      };
+    });
 
-  return (
-    (planet && findBest(format, true)) ||
-    findBest(format, false) ||
-    // A single set may have no base in this colour. Any base can be used in limited.
-    findBest("premier", false)
+  const narrow = (bases: BaseOption[], keep: (base: BaseOption) => boolean) => {
+    const kept = bases.filter(keep);
+    return kept.length > 0 ? kept : bases;
+  };
+  const inFormat = list(format);
+  // A single set may have no base in this colour. Any base can be used in limited.
+  let bases = inFormat.length > 0 ? inFormat : list("premier");
+  if (planet) bases = narrow(bases, (b) => b.planet.toLowerCase() === planet);
+  if (params.useForce) bases = narrow(bases, givesForce);
+  return bases;
+}
+
+/**
+ * A short list of bases for the AI to choose from: one for each ability, and the
+ * plain ones with the most HP. Bases that differ only in name are merged, unless
+ * a card in the pool cares about the planet.
+ */
+export function getBaseOptions(
+  params: BaseParams & { pool: Array<{ text?: string }> }
+): BaseOption[] {
+  const poolText = params.pool.map((c) => c.text ?? "").join("\n").toLowerCase();
+  const bases = getLegalBases(params);
+  const plainHp = Math.max(...bases.filter((b) => !b.text).map((b) => b.hp));
+  const options = new Map<string, BaseOption>();
+  const usedBy = new Map<string, number>();
+  for (const base of bases) {
+    if (!base.text && base.hp < plainHp) continue;
+    const matters = base.planet && poolText.includes(`${base.planet.toLowerCase()} base`);
+    const key = [base.hp, base.text, matters ? base.planet : ""].join("|");
+    const listed = options.get(key);
+    usedBy.set(key, (usedBy.get(key) ?? 0) + base.leaderDecks);
+    if (!listed || base.leaderDecks > listed.leaderDecks) options.set(key, base);
+  }
+  return [...options].map(([key, base]) => ({ ...base, leaderDecks: usedBy.get(key) ?? 0 }));
+}
+
+/**
+ * The AI's base if it is legal here. Otherwise the one this leader's top 8 decks
+ * use most, or else a plain base with the most HP.
+ */
+export function pickLegalBase(params: BaseParams & { recommendedBaseId?: string }): string {
+  const bases = getLegalBases(params);
+  const recommended = bases.find((b) => b.id === params.recommendedBaseId);
+  if (recommended) return recommended.id;
+  const [best] = bases.sort(
+    (a, b) =>
+      b.leaderDecks - a.leaderDecks ||
+      Number(givesForce(a)) - Number(givesForce(b)) ||
+      Number(a.text !== "") - Number(b.text !== "") ||
+      b.hp - a.hp
   );
+  return best?.id ?? "";
 }
 
 export function getCardMaxCopies(text?: string): number {

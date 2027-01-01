@@ -7,6 +7,7 @@ import {
   getLeaderShares,
 } from "./metaStats";
 import {
+  type BaseOption,
   type BaseSynergyOptions,
   type SynergyCandidate,
   type SynergyFormat,
@@ -104,8 +105,15 @@ export const SYNERGY_RESPONSE_SCHEMA = {
         required: ["id", "name", "role", "copies", "reason"],
       },
     },
+    recommendedBase: {
+      type: "OBJECT",
+      properties: { id: text, reason: text },
+      required: ["id", "reason"],
+    },
   },
-  required: ["strategy", "synergyThemes", "recommendedCards"],
+  // The base comes last, so that it is chosen for the cards already picked.
+  propertyOrdering: ["strategy", "synergyThemes", "recommendedCards", "recommendedBase"],
+  required: ["strategy", "synergyThemes", "recommendedCards", "recommendedBase"],
 };
 
 const percent = (share = 0) => `${Math.round(share * 100)}%`;
@@ -293,9 +301,11 @@ export function buildSynergyPrompt(params: {
   format: SynergyFormat;
   selectedSet?: string;
   candidates: SynergyCandidate[];
+  /** From getBaseOptions. */
+  bases: BaseOption[];
   metaStats: MetaStats;
 }): string {
-  const { leader, baseColor, baseOptions, format, selectedSet, candidates, metaStats } = params;
+  const { leader, baseColor, baseOptions, format, selectedSet, candidates, bases, metaStats } = params;
   const profile = getDeckProfile(metaStats, leader, baseColor, 50);
   const { allowSplash, baseTrait, basePlanet, useForce } = baseOptions;
   const options = [
@@ -318,6 +328,8 @@ How to fill in each field:
   - role: "Early Curve", "Core Synergy", "Interaction" or "Finisher".
   - copies: 3 for cards you want every game, 2 for situational or expensive ones, 1 rarely.
   - reason: ${cardCommentStyle("why you picked the card and how it works with the leader")}
+- recommendedBase: the id of the base from the list below that helps the cards you picked most.
+  - reason: ${cardCommentStyle("why this base suits the deck")}
 
 Rules:
 - Only use cards from the card pool, with their exact id and name.
@@ -328,6 +340,8 @@ Rules:
   } Include enough cheap plays and some removal.
 - Cards that win tournaments are a strong signal, but choose a less played card when it clearly works better with this leader.
 - ${CARD_TEXT_RULE}
+- HP is how much damage the base can take before you lose, so an ability is only worth giving up HP for if the leader or several of your picks make use of it. Otherwise take the base with no ability.
+- A base that gives the Force only helps if the leader or your picks say "use the Force". Being a Force unit isn't enough.
 
 ## Leader
 ${getTitle(leader)} | ${(leader.aspects ?? []).join(", ") || "no aspects"} | ${(leader.traits ?? []).join(", ") || "no traits"} | deploys at ${leader.cost ?? "?"} resources
@@ -337,6 +351,12 @@ ${getTitle(leader)} | ${(leader.aspects ?? []).join(", ") || "no aspects"} | ${(
 Base colour: ${baseColor}
 Format: ${SCOPE_LABELS[format]}${format === "single_set" && selectedSet ? ` (${selectedSet})` : ""}
 ${options.map((line) => `- ${line}`).join("\n")}
+
+## Bases
+id | name | planet | HP | top 8 decks with this leader that use it | ability
+${bases
+  .map((b) => [b.id, b.name, b.planet || "none", b.hp, b.leaderDecks, b.text || "no ability"].join(" | "))
+  .join("\n")}
 
 ## Target for the full 50 cards
 ${
