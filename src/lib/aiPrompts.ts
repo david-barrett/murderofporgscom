@@ -403,7 +403,7 @@ How to fill in each field:
   - role: "Early Curve", "Core Synergy", "Interaction" or "Finisher".
   - copies: 3 for cards you want every game, 2 for situational or expensive ones, 1 rarely.
   - reason: ${cardCommentStyle("why you picked the card and how it works with the leader")}
-- recommendedBase: the id of a base from the list below${settled ? "" : " that has the aspect you chose"}. Take the one that helps the cards you picked most.
+- recommendedBase: the id of a base from the list below.${settled ? "" : " It must be in the group for the baseAspect you chose."} Take the one that helps the cards you picked most.
   - reason: ${cardCommentStyle("why this base suits the deck")}
 
 Rules:
@@ -420,7 +420,7 @@ ${
     ? ""
     : `- Pick one base aspect, then use the cards for any base, those for that aspect, and a base of that aspect.${allowSplash ? " Anything else is a splash." : ""}
 `
-}- HP is how much damage the base can take before you lose, so an ability is only worth giving up HP for if the leader or several of your picks make use of it. Otherwise take the base with no ability.
+}- HP is how much damage the base can take before you lose, so an ability is only worth giving up HP for if the leader or several of your picks make use of it. Otherwise take the base with no ability. 30 HP is normal for one of those, so only call HP extra above 30.
 - A base that gives the Force only helps if the leader or your picks say "use the Force". Being a Force unit isn't enough.
 ${
   aspects.includes("None")
@@ -447,13 +447,17 @@ ${
     : ""
 }
 ## Bases
-id | name | planet | aspect | HP | top 8 decks with this leader that use it | ability
-${bases
-  .map((b) =>
-    [b.id, b.name, b.planet || "none", b.aspect, b.hp, b.leaderDecks, b.text || "no ability"].join(" | ")
-  )
-  .join("\n")}
-
+id | name | planet | HP | top 8 decks with this leader that use it | ability
+${aspects
+  .map((aspect) => {
+    const rows = bases
+      .filter((b) => b.aspect === aspect)
+      .map((b) =>
+        [b.id, b.name, b.planet || "none", b.hp, b.leaderDecks, b.text || "no ability"].join(" | ")
+      );
+    return `\n### If baseAspect is ${aspect}\n${rows.join("\n")}\n`;
+  })
+  .join("")}
 ## Target for the full 50 cards
 ${
   profile?.sameLeader

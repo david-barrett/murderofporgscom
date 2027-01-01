@@ -291,9 +291,12 @@ export function parseSynergyAnalysis(raw: string, offer: SynergyOffer): SynergyA
 
   const [choice] = toRows([data.recommendedBase], ["id", "reason"], ["id"]);
   const chosen = choice && bases.find((b) => b.id === normalizeCardId(choice.id));
-  // A base of another aspect stands for the same ability in the right one. Its reason may name it.
+  // A base of another aspect stands for the same ability in the right one. Its reason is left
+  // out, as it may name the other.
   const base =
-    chosen && bases.find((b) => b.aspect === baseAspect && (b === chosen || b.text === chosen.text));
+    chosen?.aspect === baseAspect
+      ? chosen
+      : chosen && bases.find((b) => b.aspect === baseAspect && b.text === chosen.text);
   const baseReason = base === chosen ? choice?.reason : "";
   return {
     recommendedBaseColor: baseAspect,

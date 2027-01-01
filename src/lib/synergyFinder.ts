@@ -929,7 +929,11 @@ export function getBaseOptions(
   const byAspect = (a: BaseOption[], b: BaseOption[]) => a[0].aspect.localeCompare(b[0].aspect);
   return [...groups.values()].sort(byAspect).map((group) => ({
     ...group[Math.min(group.length - 1, Math.floor(random() * group.length))],
-    leaderDecks: group.reduce((sum, b) => sum + b.leaderDecks, 0),
+    // Printings of one base share a count, so add it once
+    leaderDecks: [...new Map(group.map((b) => [getCardKey({ name: b.name, subtitle: b.planet }), b.leaderDecks])).values()].reduce(
+      (sum, decks) => sum + decks,
+      0
+    ),
   }));
 }
 
@@ -948,6 +952,29 @@ export function pickLegalBase(params: BaseParams & { recommendedBaseId?: string 
       b.hp - a.hp
   );
   return best?.id ?? "";
+}
+
+/**
+ * Why the deck has this base: the AI's reason if it is about this base, or else a
+ * plain fact, since the deck may not have the base the AI named.
+ */
+export function getBaseReason(
+  cardCache: CardCache,
+  baseId: string,
+  recommended?: { id: string; reason: string }
+): string {
+  const base = cardCache[baseId];
+  if (!base) return "";
+  const reason = recommended?.id === baseId ? recommended.reason : "";
+  const namesAnother = Object.values(cardCache).some(
+    (c) => c?.type === "Base" && c.name !== base.name && reason.includes(String(c.name))
+  );
+  if (reason && !namesAnother) return reason;
+
+  const text = String(base.text ?? "").replace(/\s+/g, " ").trim();
+  return text
+    ? `It has ${base.hp} HP and this ability: ${text}`
+    : `It's a plain base with ${base.hp} HP and no drawbacks.`;
 }
 
 export function getCardMaxCopies(text?: string): number {

@@ -12,6 +12,7 @@ import {
   filterLegalSynergyPool,
   getAspectPenalty,
   getBasePlanetsFromCache,
+  getBaseReason,
   getCommonTraits,
   getLeadersFromCache,
   hasNextPremierPool,
@@ -614,6 +615,31 @@ describe("choosing a base", () => {
       cache[pickLegalBase({ ...params("JTL_018", "Cunning", { basePlanet: "Tatooine" }), random })].subtitle
     );
     expect(new Set(planets)).toEqual(new Set(["Tatooine"]));
+  });
+
+  it("gives a true reason for the base the deck has", () => {
+    const why = (id: string, recId: string, reason: string) => getBaseReason(cache, id, { id: recId, reason });
+    expect(why("HMW_023", "HMW_023", "It survives longer.")).toBe("It survives longer.");
+    // Another base's reason, no reason, or one that names another base
+    const plain = "It's a plain base with 30 HP and no drawbacks.";
+    expect(why("HMW_023", "LAW_024", "It ignores a penalty.")).toBe(plain);
+    expect(why("HMW_023", "HMW_023", "")).toBe(plain);
+    expect(why("HMW_023", "HMW_023", "Imperial Command Complex ignores a penalty.")).toBe(plain);
+    expect(getBaseReason(cache, "HMW_023")).toBe(plain);
+    expect(getBaseReason(cache, "LAW_024")).toBe(`It has 27 HP and this ability: ${cache.LAW_024.text}`);
+  });
+
+  it("counts each top 8 deck once, whichever printings a base has", () => {
+    for (const leader of leaders) {
+      const use = Object.fromEntries(getBaseAspectUse(metaStats, leader));
+      const counts: Record<string, number> = {};
+      for (const b of getBaseOptions({ cardCache: cache, format: "premier", metaStats, leader })) {
+        counts[b.aspect] = (counts[b.aspect] ?? 0) + b.leaderDecks;
+      }
+      for (const [aspect, count] of Object.entries(counts)) {
+        expect(count, `${leader.name}, ${aspect}`).toBeLessThanOrEqual(use[aspect] ?? 0);
+      }
+    }
   });
 
   it("offers each ability once, and a planet only when a card cares about it", () => {

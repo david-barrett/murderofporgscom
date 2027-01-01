@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import cardCache from "../data/card-cache.json";
 import metaDecks from "../data/meta-decks-v2.json";
-import { buildCoachPrompt, buildSynergyPrompt, getCoachCardPool } from "./aiPrompts";
+import { buildCoachPrompt, buildSynergyPrompt, getCoachCardPool, getSynergySchema } from "./aiPrompts";
 import { type CardCache, type RawDeck, parseMetaDeck } from "./decks";
 import { analyzeDeck, findCardData } from "./deckGrader";
 import { buildMetaStats } from "./metaStats";
@@ -60,6 +60,15 @@ describe("buildSynergyPrompt", () => {
     }
     expect(bases.map((b) => b.name)).toContain("Lake Country");
     expect(prompt).toContain("### Only as a splash");
+    // Each base is listed under its own aspect, and the reply can only use those
+    const { enum: allowed } = getSynergySchema(bases).properties.recommendedBase.properties.id;
+    for (const aspect of BASE_ASPECTS) {
+      const group = prompt.split(`### If baseAspect is ${aspect}\n`)[1].split("\n\n")[0].split("\n");
+      const listed = group.map((row) => row.split(" | ")[0]);
+      expect(listed.length).toBeGreaterThan(0);
+      expect(listed).toEqual(bases.filter((b) => b.aspect === aspect).map((b) => b.id));
+      expect(allowed).toEqual(expect.arrayContaining(listed));
+    }
     expect(prompt).toContain("With this leader, ");
     expect(prompt).not.toMatch(/undefined|NaN|\[object/);
     const ids = [...pool.shared, ...pool.byAspect.flatMap((g) => g.cards), ...pool.splash].map((c) => c.id);

@@ -167,6 +167,20 @@ describe("parseSynergyAnalysis", () => {
     expect(parse("LOF_029")).toBeUndefined();
   });
 
+  it("never replaces a base that fits with another that plays the same", () => {
+    // From a real answer: Rix Road was shown in place of Shield Generator Complex
+    const recommendedBase = { id: "HMW_022", reason: "It survives until the finishers." };
+    const parsed = parseSynergyAnalysis(
+      JSON.stringify({ baseAspect: "Vigilance", recommendedCards: [rec("SOR_010", "Darth Vader")], recommendedBase }),
+      {
+        ...offer,
+        aspects: ["Command", "Vigilance"],
+        bases: ["SEC_019", "HMW_019", "HMW_022"].map((id) => ({ id, aspect: "Vigilance", text: "" })),
+      }
+    );
+    expect(parsed?.recommendedBase).toEqual(recommendedBase);
+  });
+
   it("returns null when nothing is usable", () => {
     expect(parseSynergyAnalysis("not json", offer)).toBeNull();
     expect(

@@ -47,6 +47,7 @@ import {
   getAspectPenalty,
   getAvailableSets,
   getBasePlanetsFromCache,
+  getBaseReason,
   getCommonTraits,
   getLeadersFromCache,
   hasNextPremierPool,
@@ -102,7 +103,7 @@ interface BuiltDeckView {
   result: BuiltDeckResult;
   deck: Deck;
   token: string | null;
-  /** Why the AI chose the base. */
+  /** Why the deck has this base. Left out for a deck from a link. */
   baseReason?: string;
 }
 
@@ -402,10 +403,9 @@ export default function SynergyFinderPage() {
     );
     if (from === "gemini") deck.builtByAi = true;
     const view = createDeckView(deckResult, deck);
-    const { recommendedBase } = analysis;
     setBuilt({
       ...view,
-      baseReason: recommendedBase?.id === baseId ? recommendedBase.reason : undefined,
+      baseReason: getBaseReason(CACHE, baseId, analysis.recommendedBase),
     });
     updateAddress(view.token);
     setTab("deck");
