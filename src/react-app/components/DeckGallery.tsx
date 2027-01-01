@@ -7,6 +7,7 @@ import {
   buildDeckSections,
 } from "../../lib/deckLayout";
 import type { CardPreviewState } from "./CardPreviewModal";
+import { Switch } from "./Switch";
 
 interface DeckGalleryProps {
   leader: { name: string; frontUrl: string | null; backUrl: string | null };
@@ -15,6 +16,8 @@ interface DeckGalleryProps {
   side: DeckCard[];
   /** A short comment for some or all of the cards, by card id, such as "HMW_008". */
   comments?: Record<string, string>;
+  /** What a card costs on top for its aspects. Cards with any get a label such as "+2". */
+  extraCost?: (card: DeckCard) => number;
   onPreview: (preview: CardPreviewState) => void;
 }
 
@@ -81,6 +84,7 @@ export function DeckGallery({
   main,
   side,
   comments = {},
+  extraCost,
   onPreview,
 }: DeckGalleryProps) {
   const [commentsOn, setCommentsOn] = useState(true);
@@ -105,23 +109,12 @@ export function DeckGallery({
         <div className="flex items-baseline justify-between gap-3">
           <SectionTitle title={LEADER_ROW.title} accent={LEADER_ROW.accent} />
           {hasComments ? (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={commentsOn}
-              onClick={() => setCommentsOn(!commentsOn)}
-              className="-mt-3 mb-0.5 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-1 text-xs font-semibold text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-            >
-              Card comments
-              <span
-                aria-hidden="true"
-                className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${commentsOn ? "bg-cyan-500" : "bg-slate-600"}`}
-              >
-                <span
-                  className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${commentsOn ? "translate-x-5" : ""}`}
-                />
-              </span>
-            </button>
+            <Switch
+              label="Card comments"
+              checked={commentsOn}
+              onChange={setCommentsOn}
+              className="-mt-3 mb-0.5"
+            />
           ) : (
             <span className="text-[11px] italic text-slate-400">Click any card to enlarge it</span>
           )}
@@ -166,19 +159,28 @@ export function DeckGallery({
           >
             {section.cards.map(({ card, count }, idx) => {
               const url = card.imageUrl || getCardImageUrl(card);
+              const extra = extraCost?.(card) ?? 0;
               return (
                 <div
                   key={`${card.id || card.name}-${idx}`}
                   className={showComments ? "flex gap-3" : undefined}
                 >
                   <div className={showComments ? "w-24 shrink-0" : undefined}>
-                    <div className="mb-1 flex justify-center">
+                    <div className="mb-1 flex justify-center gap-1">
                       <span
                         className="rounded-full px-2 text-xs font-extrabold leading-5 text-slate-950"
                         style={{ backgroundColor: section.accent }}
                       >
                         ×{count}
                       </span>
+                      {extra > 0 && (
+                        <span
+                          title={`Costs ${extra} more, because the leader and base don't have its aspects`}
+                          className="rounded-full bg-slate-700 px-1.5 text-xs font-bold leading-5 text-amber-300"
+                        >
+                          +{extra}
+                        </span>
+                      )}
                     </div>
                     <CardTile
                       label={card.name || card.id}

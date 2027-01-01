@@ -112,6 +112,9 @@ export function getProvenPercent(main: DeckCard[], stats?: MetaStats | null): nu
   return total > 0 ? Math.round((proven / total) * 100) : null;
 }
 
+/** A base with no aspect is "None" to the player and the AI, and empty here. */
+const toBaseColor = (aspect?: string) => (aspect === "None" ? "" : aspect);
+
 type LeaderRef = { name?: string; subtitle?: string; aspects?: string[] };
 
 /** Saved decks to learn from: the same leader and colour, then the leader, then similar colours. */
@@ -123,7 +126,7 @@ function getReferenceDecks(
   const key = getCardKey(leader);
   const sameLeader = stats.decks.filter((d) => d.leaderKey === key);
   if (sameLeader.length > 0) {
-    const sameColor = sameLeader.filter((d) => d.baseColor === baseColor);
+    const sameColor = sameLeader.filter((d) => d.baseColor === toBaseColor(baseColor));
     return { decks: sameColor.length >= 2 ? sameColor : sameLeader, sameLeader: true };
   }
   return { decks: getSimilarColorDecks(stats, leader, baseColor), sameLeader: false };
@@ -134,7 +137,8 @@ function getSimilarColorDecks(
   leader: LeaderRef,
   baseColor?: string
 ): MetaDeckEntry[] {
-  const wanted = new Set([...(leader.aspects ?? []), ...(baseColor ? [baseColor] : [])]);
+  const color = toBaseColor(baseColor);
+  const wanted = new Set([...(leader.aspects ?? []), ...(color ? [color] : [])]);
   const needed = Math.max(1, Math.min(2, wanted.size));
   return stats.decks.filter(
     (d) => [...wanted].filter((aspect) => d.aspects.has(aspect)).length >= needed
@@ -211,18 +215,62 @@ export function getUsageScore(usage: CardUsage): number {
   return 100 * usage.leaderShare + 50 * usage.colorShare + 15 * usage.overallShare;
 }
 
-/** The base colour that top 8 decks with this leader use most, if there are any. */
-export function getPopularBaseColor(
+/** How many top 8 decks with this leader use each base aspect, or "None", most first. */
+export function getBaseAspectUse(
   stats: MetaStats | null | undefined,
   leader: LeaderRef
-): string | undefined {
+): Array<[aspect: string, decks: number]> {
   const key = getCardKey(leader);
   const counts = new Map<string, number>();
   for (const d of stats?.decks ?? []) {
-    if (d.leaderKey !== key || !d.baseColor) continue;
-    counts.set(d.baseColor, (counts.get(d.baseColor) ?? 0) + 1);
+    if (d.leaderKey !== key) continue;
+    const aspect = d.baseColor || "None";
+    counts.set(aspect, (counts.get(aspect) ?? 0) + 1);
   }
-  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return [...counts].sort((a, b) => b[1] - a[1]);
+}
+
+export interface SplashUse {
+  decks: number;
+  /** Decks with any main deck card that has an aspect the leader and base don't. */
+  splashing: number;
+  /** Average copies of those cards, in the decks that have them. */
+  copies: number;
+  /** The cards, with how many decks play each, most first. */
+  cards: Array<{ key: string; id: string; name: string; decks: number }>;
+}
+
+/** How top 8 decks splash: all of them, or those with one leader and base aspect. */
+export function getSplashUse(
+  stats: MetaStats,
+  leader?: LeaderRef,
+  baseColor?: string
+): SplashUse {
+  const key = leader && getCardKey(leader);
+  const decks = stats.decks.filter(
+    (d) =>
+      (!key || d.leaderKey === key) &&
+      (baseColor === undefined || d.baseColor === toBaseColor(baseColor))
+  );
+  const cards = new Map<string, SplashUse["cards"][number]>();
+  let splashing = 0;
+  let copies = 0;
+  for (const { deck, aspects } of decks) {
+    const splash = deck.main.filter((card) => card.aspects.some((a) => !aspects.has(a)));
+    if (splash.length > 0) splashing++;
+    for (const card of splash) {
+      copies += card.count;
+      const cardKey = getCardKey(card);
+      const seen = cards.get(cardKey) ?? { key: cardKey, id: card.id, name: card.name, decks: 0 };
+      cards.set(cardKey, { ...seen, decks: seen.decks + 1 });
+    }
+  }
+  return {
+    decks: decks.length,
+    splashing,
+    copies: splashing > 0 ? copies / splashing : 0,
+    cards: [...cards.values()].sort((a, b) => b.decks - a.decks),
+  };
 }
 
 /** Leaders by how many of the saved decks they lead, most first. */

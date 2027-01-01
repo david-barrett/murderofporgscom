@@ -5,7 +5,7 @@ import { buildCoachPrompt, buildSynergyPrompt, getCoachCardPool } from "./aiProm
 import { type CardCache, type RawDeck, parseMetaDeck } from "./decks";
 import { analyzeDeck, findCardData } from "./deckGrader";
 import { buildMetaStats } from "./metaStats";
-import { filterLegalSynergyPool, getBaseOptions } from "./synergyFinder";
+import { BASE_ASPECTS, filterLegalSynergyPool, getBaseOptions, groupSynergyPool, readSynergyOptions } from "./synergyFinder";
 
 const cache = cardCache as CardCache;
 const saved = metaDecks as Record<string, RawDeck>;
@@ -40,19 +40,50 @@ describe("buildCoachPrompt", () => {
   });
 });
 
+function getPrompt(raw: Parameters<typeof readSynergyOptions>[0], leaderId = deck.leader.id) {
+  const leader = { ...findCardData(leaderId, cache), id: leaderId };
+  const options = readSynergyOptions(raw);
+  const shared = { cardCache: cache, leader, format: "premier" as const, metaStats };
+  const legal = filterLegalSynergyPool({ ...shared, baseAspect: options.baseAspect, baseOptions: options });
+  const bases = getBaseOptions({ ...shared, ...options, baseColor: options.baseAspect, pool: legal });
+  const aspects = options.baseAspect === "Any" ? BASE_ASPECTS : [options.baseAspect];
+  const pool = groupSynergyPool(legal, (leader as { aspects?: string[] }).aspects ?? [], aspects);
+  const prompt = buildSynergyPrompt({ leader, options, aspects, format: "premier", pool, bases, metaStats });
+  return { prompt, bases, pool };
+}
+
 describe("buildSynergyPrompt", () => {
+  it("lets the AI choose everything, with each card listed once", () => {
+    const { prompt, bases, pool } = getPrompt({}, "HMW_014");
+    for (const aspect of ["Aggression", "Command", "Cunning", "Vigilance"]) {
+      expect(prompt).toContain(`### Only with a base of ${aspect}`);
+    }
+    expect(bases.map((b) => b.name)).toContain("Lake Country");
+    expect(prompt).toContain("### Only as a splash");
+    expect(prompt).toContain("With this leader, ");
+    expect(prompt).not.toMatch(/undefined|NaN|\[object/);
+    const ids = [...pool.shared, ...pool.byAspect.flatMap((g) => g.cards), ...pool.splash].map((c) => c.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("keeps to a set aspect in AI mode, and to manual options", () => {
+    const set = getPrompt({ aiMode: true, baseAspect: "Cunning" }, "HMW_014");
+    expect(set.pool.byAspect).toEqual([]);
+    expect(set.pool.splash.length).toBeGreaterThan(0);
+    expect(set.bases.every((b) => b.aspect === "Cunning")).toBe(true);
+    expect(set.prompt).toContain('"Cunning". This is settled.');
+
+    const manual = getPrompt({ aiMode: false, baseAspect: "Command", baseTrait: "EWOK" }, "HMW_014");
+    expect(manual.pool.splash).toEqual([]);
+    expect(manual.bases.some((b) => /aspect penalt|the force is with you/i.test(b.text))).toBe(false);
+    expect(manual.prompt).toContain("Don't splash");
+    expect(manual.prompt).toContain("The player wants the EWOK trait to matter.");
+    expect(manual.prompt).not.toMatch(/undefined|NaN|\[object/);
+  });
+
   it("gives the target curve and the pool with tournament use", () => {
-    const leader = { ...findCardData(deck.leader.id, cache), id: deck.leader.id };
-    const baseColor = deck.base.aspects[0];
-    const candidates = filterLegalSynergyPool({
-      cardCache: cache, leader, baseAspect: baseColor, format: "premier", metaStats, maxCandidates: 450,
-    });
-    const bases = getBaseOptions({
-      cardCache: cache, leader, baseColor, format: "premier", metaStats, pool: candidates,
-    });
-    const prompt = buildSynergyPrompt({
-      leader, baseColor, baseOptions: {}, format: "premier", candidates, bases, metaStats,
-    });
+    const { prompt, bases, pool } = getPrompt({ baseAspect: deck.base.aspects[0], useForce: true });
+    const candidates = pool.shared;
     for (const base of bases) expect(prompt).toContain(`${base.id} | ${base.name}`);
     expect(prompt).toContain("top 8 decks with this leader");
     expect(prompt).toContain(

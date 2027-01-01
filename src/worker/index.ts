@@ -1,14 +1,16 @@
 import { Hono } from "hono";
 import { callGeminiWithTrace, generateHexId, isLangfuseConfigured, sendLangfuseFeedback } from "../gemini"
 import { parseAiFeedback } from "../lib/aiFeedback"
-import { buildCoachPrompt, buildSynergyPrompt, COACH_RESPONSE_SCHEMA, SYNERGY_RESPONSE_SCHEMA } from "../lib/aiPrompts"
+import { buildCoachPrompt, buildSynergyPrompt, COACH_RESPONSE_SCHEMA, getSynergySchema } from "../lib/aiPrompts"
 import { parseCoachAnalysis, parseSynergyAnalysis } from "../lib/aiResponses"
 import { analyzeDeck, findCardData } from "../lib/deckGrader"
 import { getDeckPreview } from "../lib/deckPreview"
 import { readRequestDeck } from "../lib/deckRequest"
-import type { CardCache } from "../lib/decks"
+import type { CardCache, RawCard } from "../lib/decks"
 import { buildMetaStats, type MetaStats } from "../lib/metaStats"
-import { chooseBaseColor, filterLegalSynergyPool, getBaseOptions, type SynergyFormat } from "../lib/synergyFinder"
+import {
+	BASE_ASPECTS, filterLegalSynergyPool, getBaseOptions, groupSynergyPool, readSynergyOptions, type SynergyFormat,
+} from "../lib/synergyFinder"
 
 import { addDeckPreviewTags } from "./deckPage"
 import { getDeckKey, readSavedGrade, saveGrade } from "./gradeStore"
@@ -387,11 +389,12 @@ app.post("/api/synergy", async (c) => {
 	try {
 		const body = await c.req.json<{
 			leaderId: string;
-			baseAspect?: string;
-			allowSplash?: boolean;
-			baseTrait?: string;
-			basePlanet?: string;
-			useForce?: boolean;
+			aiMode?: unknown;
+			baseAspect?: unknown;
+			allowSplash?: unknown;
+			baseTrait?: unknown;
+			basePlanet?: unknown;
+			useForce?: unknown;
 			format?: SynergyFormat;
 			selectedSet?: string;
 		}>();
@@ -407,39 +410,28 @@ app.post("/api/synergy", async (c) => {
 		}
 
 		const format: SynergyFormat = body.format || "premier";
-		const baseAspect = body.baseAspect || "Any";
 		const selectedSet = body.selectedSet || leaderRaw.set || "";
-		const allowSplash = Boolean(body.allowSplash);
-		const baseTrait = body.baseTrait?.trim() || "";
-		const basePlanet = body.basePlanet?.trim() || "";
-		const useForce = Boolean(body.useForce);
+		const options = readSynergyOptions(body);
+		const { baseAspect, allowSplash, useForce, basePlanet } = options;
+		const leader: RawCard = { ...leaderRaw, id: body.leaderId };
+		const leaderAspects: string[] = leaderRaw.aspects ?? [];
 
 		const stats = getMetaStats();
-		const baseOptions = { allowSplash, baseTrait, basePlanet, useForce };
-		const getPool = (color: string) =>
-			filterLegalSynergyPool({
-				cardCache: cards,
-				leader: { ...leaderRaw, id: body.leaderId },
-				baseAspect: color,
-				baseOptions,
-				format,
-				selectedSet: format === "single_set" ? selectedSet : undefined,
-				maxCandidates: color === "Any" ? undefined : 450,
-				metaStats: stats,
-			});
-
-		// Settle on one base colour first, so that every pick fits in the same deck.
-		const baseColor =
-			baseAspect === "Any"
-				? chooseBaseColor({ pool: getPool("Any"), leader: leaderRaw, metaStats: stats })
-				: baseAspect;
-		const candidates = getPool(baseColor);
-		const bases = getBaseOptions({
-			cardCache: cards, baseColor, basePlanet, useForce, format, selectedSet,
-			leader: leaderRaw, metaStats: stats, pool: candidates,
+		const legalCards = filterLegalSynergyPool({
+			cardCache: cards, leader, baseAspect, baseOptions: options, format, selectedSet, metaStats: stats,
 		});
+		const bases = getBaseOptions({
+			cardCache: cards, baseColor: baseAspect, basePlanet, useForce, allowSplash, format, selectedSet,
+			leader, metaStats: stats, pool: legalCards,
+		});
+		// One request settles the aspect, the cards and the base together.
+		const aspects =
+			baseAspect === "Any"
+				? BASE_ASPECTS.filter((a) => bases.some((b) => b.aspect === a))
+				: [baseAspect];
+		const pool = groupSynergyPool(legalCards, leaderAspects, aspects);
 		const prompt = buildSynergyPrompt({
-			leader: leaderRaw, baseColor, baseOptions, format, selectedSet, candidates, bases, metaStats: stats,
+			leader, options, aspects, format, selectedSet, pool, bases, metaStats: stats,
 		});
 
 		const { text: rawContent, errorText: lastErrorText, traceId } =
@@ -448,7 +440,8 @@ app.post("/api/synergy", async (c) => {
 				apiKey,
 				namePrefix: "synergy",
 				prompt,
-				responseSchema: SYNERGY_RESPONSE_SCHEMA,
+				responseSchema: getSynergySchema(bases),
+				metadata: { aiMode: String(options.aiMode) },
 				forceInteractions: c.req.query("interactions") === "1",
 			});
 
@@ -459,7 +452,10 @@ app.post("/api/synergy", async (c) => {
 			);
 		}
 
-		const analysis = parseSynergyAnalysis(rawContent, candidates, bases);
+		const analysis = parseSynergyAnalysis(rawContent, {
+			pool: [...pool.shared, ...pool.byAspect.flatMap((g) => g.cards), ...pool.splash],
+			bases, leaderAspects, aspects, allowSplash: allowSplash === true,
+		});
 		if (!analysis) {
 			return c.json(
 				{ success: false, configured: true, error: "Model returned unusable synergy output." },
@@ -472,7 +468,7 @@ app.post("/api/synergy", async (c) => {
 			configured: true,
 			source: "gemini",
 			traceId,
-			analysis: { ...analysis, recommendedBaseColor: baseColor },
+			analysis,
 		});
 	} catch (e: any) {
 		return c.json(

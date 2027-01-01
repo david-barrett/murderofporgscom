@@ -1,6 +1,6 @@
 import { type Deck, type DeckCard, normalizeCardId } from "./decks";
 import { type AiCoachAnalysis, type AiGrade, getGrade } from "./deckGrader";
-import { type SynergyCandidate, getCardMaxCopies } from "./synergyFinder";
+import { type SynergyCandidate, getAspectPenalty, getCardMaxCopies } from "./synergyFinder";
 import type { SynergyAnalysisResult, SynergyRecommendation } from "./synergyFinder";
 
 // Gemini is asked for a set JSON structure but can return anything. These
@@ -235,23 +235,30 @@ export function parseCoachAnalysis(raw: string, check?: CoachCheck): AiCoachAnal
   };
 }
 
+/** What the AI was offered, to check its reply against. */
+export interface SynergyOffer {
+  pool: ReadonlyArray<{ id: string; name: string; aspects: string[] }>;
+  bases: ReadonlyArray<{ id: string; aspect: string; text: string }>;
+  leaderAspects: string[];
+  /** The base aspects it could choose. Just one if the player set it. */
+  aspects: string[];
+  allowSplash: boolean;
+}
+
 /**
- * Returns null if no recommended card is in the pool. Cards are matched by ID,
- * then by name, and always come back with the pool's own ID and name. The base
- * is left out unless it is one of those offered.
+ * Returns null if no recommended card can be used. Cards are matched by ID, then
+ * by name, and always come back with the pool's own ID and name. Cards that the
+ * chosen base aspect can't play, or only at more than 2 extra, are left out.
  */
-export function parseSynergyAnalysis(
-  raw: string,
-  pool: ReadonlyArray<{ id: string; name: string }>,
-  bases: ReadonlyArray<{ id: string }> = []
-): SynergyAnalysisResult | null {
+export function parseSynergyAnalysis(raw: string, offer: SynergyOffer): SynergyAnalysisResult | null {
   const data = parseModelJson(raw);
   if (!isFields(data)) return null;
+  const { pool, bases, leaderAspects, aspects, allowSplash } = offer;
 
   const byId = new Map(pool.map((card) => [normalizeCardId(card.id), card]));
   const byName = new Map(pool.map((card) => [card.name.toLowerCase(), card]));
   const seen = new Set<string>();
-  const recommendedCards: SynergyRecommendation[] = [];
+  const picks: Array<{ aspects: string[]; rec: SynergyRecommendation }> = [];
 
   for (const rec of toRows(data.recommendedCards, ["id", "name", "role", "reason", "copies"], [])) {
     const card = byId.get(normalizeCardId(rec.id)) ?? byName.get(rec.name.toLowerCase());
@@ -259,24 +266,41 @@ export function parseSynergyAnalysis(
     seen.add(card.id);
     const { role, reason } = rec;
     const copies = Math.min(3, Math.trunc(Number(rec.copies)) || 0);
-    recommendedCards.push({
-      id: card.id,
-      name: card.name,
-      role,
-      reason,
-      ...(copies > 0 ? { copies } : {}),
+    picks.push({
+      aspects: card.aspects,
+      rec: { id: card.id, name: card.name, role, reason, ...(copies > 0 ? { copies } : {}) },
     });
   }
-  if (recommendedCards.length === 0) return null;
 
-  const recommendedBaseColor = toText(data.recommendedBaseColor);
+  const penalty = (pick: { aspects: string[] }, aspect: string) =>
+    getAspectPenalty(pick.aspects, [...leaderAspects, aspect]);
+  const countFits = (aspect: string) => picks.filter((p) => penalty(p, aspect) === 0).length;
+  const wanted = toText(data.baseAspect).toLowerCase();
+  const baseAspect =
+    aspects.length === 1
+      ? aspects[0]
+      : (aspects.find((a) => a.toLowerCase() === wanted) ??
+        // Without a usable answer, the aspect that plays the most picks
+        [...aspects].sort((a, b) => countFits(b) - countFits(a))[0]);
+
+  const isPlayable = (pick: { aspects: string[] }) =>
+    penalty(pick, baseAspect) <= (allowSplash ? 2 : 0);
+  const recommendedCards = picks.filter(isPlayable).map((p) => p.rec);
+  if (recommendedCards.length === 0) return null;
+  const droppedCards = picks.filter((p) => !isPlayable(p)).map((p) => p.rec.name);
+
   const [choice] = toRows([data.recommendedBase], ["id", "reason"], ["id"]);
-  const base = choice && bases.find((b) => b.id === normalizeCardId(choice.id));
+  const chosen = choice && bases.find((b) => b.id === normalizeCardId(choice.id));
+  // A base of another aspect stands for the same ability in the right one. Its reason may name it.
+  const base =
+    chosen && bases.find((b) => b.aspect === baseAspect && (b === chosen || b.text === chosen.text));
+  const baseReason = base === chosen ? choice?.reason : "";
   return {
-    ...(recommendedBaseColor ? { recommendedBaseColor } : {}),
+    recommendedBaseColor: baseAspect,
     strategy: toText(data.strategy),
     synergyThemes: toRows(data.synergyThemes, ["theme", "explanation"], ["theme"]),
     recommendedCards,
-    ...(base ? { recommendedBase: { id: base.id, reason: choice.reason } } : {}),
+    ...(base ? { recommendedBase: { id: base.id, reason: baseReason ?? "" } } : {}),
+    ...(droppedCards.length > 0 ? { droppedCards } : {}),
   };
 }

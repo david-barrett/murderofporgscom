@@ -118,9 +118,22 @@ describe("parseCoachAnalysis with a deck to check against", () => {
 
 describe("parseSynergyAnalysis", () => {
   const pool = [
-    { id: "SOR_010", name: "Darth Vader" },
-    { id: "IBH_011", name: "Porg" },
+    { id: "SOR_010", name: "Darth Vader", aspects: ["Villainy"] },
+    { id: "IBH_011", name: "Porg", aspects: [] },
+    { id: "SOR_200", name: "Waylay", aspects: ["Cunning"] },
+    { id: "SOR_100", name: "Recruit", aspects: ["Command"] },
   ];
+  const offer = {
+    pool,
+    bases: [
+      { id: "SOR_029", aspect: "Cunning", text: "" },
+      { id: "JTL_031", aspect: "None", text: "" },
+      { id: "LAW_024", aspect: "Command", text: "Epic Action" },
+    ],
+    leaderAspects: ["Villainy"],
+    aspects: ["Command", "Cunning", "None"],
+    allowSplash: false,
+  };
   const rec = (id: string, name: string) => ({ id, name, role: "Core Synergy", reason: "Good" });
 
   it("keeps only cards from the pool, once each, with the pool's ID", () => {
@@ -135,7 +148,7 @@ describe("parseSynergyAnalysis", () => {
           rec("XXX_999", "Made Up"),
         ],
       }),
-      pool
+      offer
     );
     expect(parsed?.recommendedCards.map((c) => c.id)).toEqual(["IBH_011", "SOR_010"]);
     expect(parsed?.synergyThemes).toEqual([{ theme: "Ambush", explanation: "" }]);
@@ -148,17 +161,39 @@ describe("parseSynergyAnalysis", () => {
           recommendedCards: [rec("SOR_010", "Darth Vader")],
           recommendedBase: { id, reason: "Most HP." },
         }),
-        pool,
-        [{ id: "SOR_029" }]
+        { ...offer, aspects: ["Cunning"] }
       )?.recommendedBase;
     expect(parse("sor_29")).toEqual({ id: "SOR_029", reason: "Most HP." });
     expect(parse("LOF_029")).toBeUndefined();
   });
 
   it("returns null when nothing is usable", () => {
-    expect(parseSynergyAnalysis("not json", pool)).toBeNull();
+    expect(parseSynergyAnalysis("not json", offer)).toBeNull();
     expect(
-      parseSynergyAnalysis(JSON.stringify({ recommendedCards: [rec("XXX_1", "Made Up")] }), pool)
+      parseSynergyAnalysis(JSON.stringify({ recommendedCards: [rec("XXX_1", "Made Up")] }), offer)
     ).toBeNull();
+  });
+
+  it("follows the chosen aspect, and leaves out cards it can't play", () => {
+    const parse = (baseAspect: string, changes = {}) =>
+      parseSynergyAnalysis(
+        JSON.stringify({
+          baseAspect,
+          recommendedCards: [rec("SOR_010", "Darth Vader"), rec("SOR_200", "Waylay"), rec("SOR_100", "Recruit")],
+          recommendedBase: { id: "JTL_031", reason: "Most HP." },
+        }),
+        { ...offer, ...changes }
+      );
+    for (const aspect of offer.aspects) expect(parse(aspect)?.recommendedBaseColor).toBe(aspect);
+    expect(parse("Cunning")?.recommendedCards.map((c) => c.name)).toEqual(["Darth Vader", "Waylay"]);
+    expect(parse("Cunning")?.droppedCards).toEqual(["Recruit"]);
+    // The plain base of the right aspect, without the reason for the other one
+    expect(parse("Cunning")?.recommendedBase).toEqual({ id: "SOR_029", reason: "" });
+    expect(parse("Command")?.recommendedBase).toBeUndefined();
+    expect(parse("None")?.recommendedCards.map((c) => c.name)).toEqual(["Darth Vader"]);
+    expect(parse("None")?.recommendedBase?.id).toBe("JTL_031");
+    expect(parse("Cunning", { allowSplash: true })?.droppedCards).toBeUndefined();
+    // A set aspect wins over the answer
+    expect(parse("Cunning", { aspects: ["Command"] })?.recommendedBaseColor).toBe("Command");
   });
 });

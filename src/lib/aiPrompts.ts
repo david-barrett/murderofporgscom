@@ -2,15 +2,19 @@ import { type CardCache, CardType, type Deck, type DeckCard, type RawCard } from
 import { type DeckAnalysis, FALLBACK_CURVES } from "./deckGrader";
 import {
   type MetaStats,
+  getBaseAspectUse,
   getClosestDecks,
   getDeckProfile,
   getLeaderShares,
+  getSplashUse,
 } from "./metaStats";
 import {
   type BaseOption,
-  type BaseSynergyOptions,
   type SynergyCandidate,
   type SynergyFormat,
+  type SynergyOptions,
+  type SynergyPool,
+  BASE_ASPECTS,
   filterLegalSynergyPool,
 } from "./synergyFinder";
 
@@ -97,6 +101,7 @@ export const SYNERGY_RESPONSE_SCHEMA = {
         required: ["theme", "explanation"],
       },
     },
+    baseAspect: { type: "STRING", enum: BASE_ASPECTS },
     recommendedCards: {
       type: "ARRAY",
       items: {
@@ -111,9 +116,9 @@ export const SYNERGY_RESPONSE_SCHEMA = {
       required: ["id", "reason"],
     },
   },
-  // The base comes last, so that it is chosen for the cards already picked.
-  propertyOrdering: ["strategy", "synergyThemes", "recommendedCards", "recommendedBase"],
-  required: ["strategy", "synergyThemes", "recommendedCards", "recommendedBase"],
+  // The aspect comes before the cards that depend on it, and the base after them.
+  propertyOrdering: ["strategy", "synergyThemes", "baseAspect", "recommendedCards", "recommendedBase"],
+  required: ["strategy", "synergyThemes", "baseAspect", "recommendedCards", "recommendedBase"],
 };
 
 const percent = (share = 0) => `${Math.round(share * 100)}%`;
@@ -294,26 +299,91 @@ const SCOPE_LABELS: Record<SynergyFormat, string> = {
   eternal: "Eternal",
 };
 
+const ASPECT_LABELS: Record<string, string> = { None: "a base with no aspect" };
+const describeAspect = (aspect: string) => ASPECT_LABELS[aspect] ?? `${aspect}`;
+
+/** What the player set, or that it is up to the AI. */
+function describeOptions(options: SynergyOptions): string[] {
+  const { aiMode, baseTrait, basePlanet, useForce, allowSplash } = options;
+  if (aiMode) {
+    return [
+      "The player leaves the base, splashing, the Force, and any trait or planet theme to you. Build around a trait, a planet or the Force only if enough good cards support it.",
+    ];
+  }
+  return [
+    allowSplash ? "Splashing is allowed." : "Don't splash: use only cards in the deck's aspects.",
+    baseTrait && `The player wants the ${baseTrait} trait to matter.`,
+    basePlanet && `The base is on ${basePlanet}, so cards that care about that are live.`,
+    useForce
+      ? "The base gives the Force, so favour cards that use it."
+      : "The base doesn't give the Force.",
+  ].filter((line): line is string => Boolean(line));
+}
+
+function describeSplashUse(metaStats: MetaStats, leader: RawCard): string {
+  const all = getSplashUse(metaStats);
+  const own = getSplashUse(metaStats, leader);
+  const ownText =
+    own.decks === 0
+      ? "None of them use this leader."
+      : own.splashing === 0
+        ? `With this leader, none of ${own.decks} do.`
+        : `With this leader, ${own.splashing} of ${own.decks} do, with about ${own.copies.toFixed(1)} copies in all: ${own.cards.slice(0, 5).map((c) => `${c.id} ${c.name} (${c.decks} decks)`).join(", ")}.`;
+  const advice =
+    own.splashing > own.decks / 2
+      ? "Most of them do, so splash the same few cards unless your plan doesn't need them."
+      : "Not splashing is a good answer for many decks.";
+  return `${all.splashing} of ${all.decks} recent top 8 decks splash, with about ${all.copies.toFixed(1)} copies in all. ${ownText} ${advice}`;
+}
+
+/** The reply format, with the base limited to those on offer. */
+export function getSynergySchema(bases: BaseOption[]) {
+  const { recommendedBase, ...properties } = SYNERGY_RESPONSE_SCHEMA.properties;
+  const id = { type: "STRING", enum: bases.map((b) => b.id) };
+  return {
+    ...SYNERGY_RESPONSE_SCHEMA,
+    properties: {
+      ...properties,
+      recommendedBase: { ...recommendedBase, properties: { ...recommendedBase.properties, id } },
+    },
+  };
+}
+
 export function buildSynergyPrompt(params: {
   leader: RawCard;
-  baseColor: string;
-  baseOptions: BaseSynergyOptions;
+  options: SynergyOptions;
+  /** The base aspects to choose from. Just one if the player set it. */
+  aspects: string[];
   format: SynergyFormat;
   selectedSet?: string;
-  candidates: SynergyCandidate[];
+  pool: SynergyPool;
   /** From getBaseOptions. */
   bases: BaseOption[];
   metaStats: MetaStats;
 }): string {
-  const { leader, baseColor, baseOptions, format, selectedSet, candidates, bases, metaStats } = params;
-  const profile = getDeckProfile(metaStats, leader, baseColor, 50);
-  const { allowSplash, baseTrait, basePlanet, useForce } = baseOptions;
-  const options = [
-    allowSplash && "Off-aspect cards marked SPLASH are allowed, at 2 extra cost. Use at most 2 of them.",
-    baseTrait && `The player wants the ${baseTrait} trait to matter.`,
-    basePlanet && `The base is on ${basePlanet}, so cards that care about that are live.`,
-    useForce && "The base gives the Force, so favour cards that use it.",
-  ].filter(Boolean);
+  const { leader, options, aspects, format, selectedSet, pool, bases, metaStats } = params;
+  const settled = aspects.length === 1 ? aspects[0] : undefined;
+  const profile = getDeckProfile(metaStats, leader, settled, 50);
+  const aspectUse = getBaseAspectUse(metaStats, leader);
+  const { allowSplash } = options;
+  const listPool = (cards: SynergyCandidate[], extraCost = "") =>
+    cards
+      .map((c) =>
+        [
+          c.id,
+          getTitle(c),
+          c.type,
+          `${c.cost}c${extraCost}`,
+          c.arena,
+          c.aspects.join("/") || "none",
+          c.traits.join(", ") || "none",
+          c.leaderDecks
+            ? `${percent(c.leaderShare)} with this leader, ${percent(c.overallShare)} overall`
+            : `${percent(c.overallShare)} overall`,
+          oneLine(c.text),
+        ].join(" | ")
+      )
+      .join("\n");
 
   return `You are an expert Star Wars: Unlimited deck builder. Design a 50-card deck for this leader.
 
@@ -324,11 +394,16 @@ The site builds the deck from your picks: it adds them in the order you list the
 How to fill in each field:
 - strategy: 2 to 3 sentences on how the deck wins and how the leader supports that.
 - synergyThemes: 2 to 4 themes, each with one sentence of explanation.
+- baseAspect: ${
+    settled
+      ? `"${settled}". This is settled.`
+      : `the aspect of the base that gives this plan its best cards: ${aspects.join(", ")}.`
+  }
 - recommendedCards: 17 to 20 different cards, and about 50 cards counting copies.
   - role: "Early Curve", "Core Synergy", "Interaction" or "Finisher".
   - copies: 3 for cards you want every game, 2 for situational or expensive ones, 1 rarely.
   - reason: ${cardCommentStyle("why you picked the card and how it works with the leader")}
-- recommendedBase: the id of the base from the list below that helps the cards you picked most.
+- recommendedBase: the id of a base from the list below${settled ? "" : " that has the aspect you chose"}. Take the one that helps the cards you picked most.
   - reason: ${cardCommentStyle("why this base suits the deck")}
 
 Rules:
@@ -340,22 +415,43 @@ Rules:
   } Include enough cheap plays and some removal.
 - Cards that win tournaments are a strong signal, but choose a less played card when it clearly works better with this leader.
 - ${CARD_TEXT_RULE}
-- HP is how much damage the base can take before you lose, so an ability is only worth giving up HP for if the leader or several of your picks make use of it. Otherwise take the base with no ability.
+${
+  settled
+    ? ""
+    : `- Pick one base aspect, then use the cards for any base, those for that aspect, and a base of that aspect.${allowSplash ? " Anything else is a splash." : ""}
+`
+}- HP is how much damage the base can take before you lose, so an ability is only worth giving up HP for if the leader or several of your picks make use of it. Otherwise take the base with no ability.
 - A base that gives the Force only helps if the leader or your picks say "use the Force". Being a Force unit isn't enough.
-
+${
+  aspects.includes("None")
+    ? "- A base with no aspect has more HP but gives up a whole aspect of cards. It suits a leader whose own aspects already have enough good cards.\n"
+    : ""
+}${
+    allowSplash
+      ? `- A splash card has one aspect icon that the leader and base don't have, so every copy costs 2 more. Never use a card with two such icons. Splash only for a card that does something your own aspects can't do nearly as well at that cost, and say so in its reason. ${describeSplashUse(metaStats, leader)}
+- Take a base that ignores an aspect penalty only if you splash. It works once per game, on one card.
+`
+      : ""
+  }
 ## Leader
 ${getTitle(leader)} | ${(leader.aspects ?? []).join(", ") || "no aspects"} | ${(leader.traits ?? []).join(", ") || "no traits"} | deploys at ${leader.cost ?? "?"} resources
 - Front: ${oneLine(leader.text) || "None"}
 - Deployed: ${oneLine(leader.back_text) || "None"}
 
-Base colour: ${baseColor}
+Base aspect: ${settled ? describeAspect(settled) : "your choice"}
 Format: ${SCOPE_LABELS[format]}${format === "single_set" && selectedSet ? ` (${selectedSet})` : ""}
-${options.map((line) => `- ${line}`).join("\n")}
-
+${describeOptions(options).map((line) => `- ${line}`).join("\n")}
+${
+  aspectUse.length > 0
+    ? `- Base aspects in this leader's recent top 8 decks: ${aspectUse.map(([aspect, decks]) => `${aspect} ${decks}`).join(", ")}\n`
+    : ""
+}
 ## Bases
-id | name | planet | HP | top 8 decks with this leader that use it | ability
+id | name | planet | aspect | HP | top 8 decks with this leader that use it | ability
 ${bases
-  .map((b) => [b.id, b.name, b.planet || "none", b.hp, b.leaderDecks, b.text || "no ability"].join(" | "))
+  .map((b) =>
+    [b.id, b.name, b.planet || "none", b.aspect, b.hp, b.leaderDecks, b.text || "no ability"].join(" | ")
+  )
   .join("\n")}
 
 ## Target for the full 50 cards
@@ -369,24 +465,14 @@ ${Object.entries(FALLBACK_CURVES).map(([plan, curve]) => `- ${plan}: ${JSON.stri
 Most decks play 32 to 40 units. Slow decks play more events.`
 }
 
-## Card pool (${candidates.length} cards, best first)
+## Card pool, best first
 id | name | type | cost | arena | aspects | traits | top 8 use | text
-${candidates
-  .map((c) =>
-    [
-      c.id,
-      getTitle(c),
-      c.type,
-      `${c.cost}c${c.isSplash ? " SPLASH" : ""}`,
-      c.arena,
-      c.aspects.join("/") || "none",
-      c.traits.join(", ") || "none",
-      c.leaderDecks
-        ? `${percent(c.leaderShare)} with this leader, ${percent(c.overallShare)} overall`
-        : `${percent(c.overallShare)} overall`,
-      oneLine(c.text),
-    ].join(" | ")
-  )
-  .join("\n")}
-`;
+${settled ? "" : "\n### Playable with any base\n"}${listPool(pool.shared)}
+${pool.byAspect
+  .map(({ aspect, cards }) => `\n### Only with a base of ${aspect}\n${listPool(cards)}\n`)
+  .join("")}${
+    allowSplash && pool.splash.length > 0
+      ? `\n### Only as a splash\nThe 2 extra is shown.${settled ? "" : " Cards for another aspect can be splashed too, also at 2 extra."}\n${listPool(pool.splash, " +2")}\n`
+      : ""
+  }`;
 }

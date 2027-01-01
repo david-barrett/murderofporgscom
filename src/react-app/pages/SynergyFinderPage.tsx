@@ -23,6 +23,7 @@ import { DeckShareModal } from "../components/DeckShareModal";
 import { DeckGallery } from "../components/DeckGallery";
 import { AiFeedback } from "../components/AiFeedback";
 import { PageViewMetrics } from "../components/PageViewMetrics";
+import { Switch } from "../components/Switch";
 import { TabBar } from "../components/TabBar";
 import { ASPECT_CONFIG } from "../lib/consts";
 import { scrollBelowHeader } from "../lib/scrollBelowHeader";
@@ -35,6 +36,7 @@ import {
   parseSWUDBDeck,
 } from "../../lib/decks";
 import {
+  BASE_ASPECTS,
   type BuiltDeckResult,
   type SynergyAnalysisResult,
   type SynergyFormat,
@@ -43,11 +45,14 @@ import {
   describeLinkedDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
+  getAspectPenalty,
   getAvailableSets,
   getBasePlanetsFromCache,
+  getCommonTraits,
   getLeadersFromCache,
   hasNextPremierPool,
   pickLegalBase,
+  readSynergyOptions,
 } from "../../lib/synergyFinder";
 import { InvalidDeckLinkError, decodeDeckLinkToken, encodeDeckLinkToken } from "../../lib/deckProto";
 import { findCardData } from "../../lib/deckGrader";
@@ -58,13 +63,12 @@ import metaDecksCache from "../../data/meta-decks-v2.json";
 const CACHE = (cardCache || {}) as CardCache;
 const META_STATS = buildMetaStats(metaDecksCache, CACHE);
 
-const BASE_COLORS: Array<{ id: string; label: string }> = [
-  { id: "Any", label: "Any" },
-  { id: "Aggression", label: "Aggression" },
-  { id: "Command", label: "Command" },
-  { id: "Cunning", label: "Cunning" },
-  { id: "Vigilance", label: "Vigilance" },
+const BASE_ASPECT_OPTIONS = [
+  { id: "Any", label: "AI picks" },
+  ...BASE_ASPECTS.map((id) => ({ id, label: id === "None" ? "No aspect" : id })),
 ];
+const SELECT_CLASS =
+  "w-full bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50";
 
 const BASE_FORMAT_OPTIONS: Array<{
   id: SynergyFormat;
@@ -120,6 +124,7 @@ export default function SynergyFinderPage() {
     () => leaders[0]?.id ?? ""
   );
   const [baseAspect, setBaseAspect] = useState<string>("Any");
+  const [aiMode, setAiMode] = useState(true);
   const [allowSplash, setAllowSplash] = useState(false);
   const [useForce, setUseForce] = useState(false);
   const [baseTrait, setBaseTrait] = useState("");
@@ -179,7 +184,7 @@ export default function SynergyFinderPage() {
     updateAddress(null);
   };
 
-  /** Show the deck from a link as it is, and select its leader and base colour. */
+  /** Show the deck from a link as it is, and select its leader and base aspect. */
   const openLinkedDeck = (token: string) => {
     clearScreen();
     try {
@@ -193,8 +198,8 @@ export default function SynergyFinderPage() {
       if (!nextFormat) setSelectedSet(leader.set);
       setLeaderSearch("");
       setSelectedLeaderId(leader.id);
-      const color = deck.base.aspects[0];
-      setBaseAspect(BASE_COLORS.some((c) => c.id === color) ? color : "Any");
+      setBaseAspect(deck.base.aspects[0] ?? "None");
+      setAiMode(true);
       setAllowSplash(false);
       setUseForce(false);
       setBaseTrait("");
@@ -241,18 +246,54 @@ export default function SynergyFinderPage() {
 
   const graderLink = built?.token ? `/deckgrader?d=${built.token}` : null;
 
+  // Some formats have no base without an aspect
+  const baseAspects = useMemo(
+    () =>
+      BASE_ASPECTS.filter((baseColor) =>
+        pickLegalBase({ cardCache: CACHE, baseColor, format, selectedSet })
+      ),
+    [format, selectedSet]
+  );
+  const effectiveBaseAspect = baseAspects.includes(baseAspect) ? baseAspect : "Any";
+
+  const traits = useMemo(() => {
+    if (aiMode || !selectedLeader) return [];
+    const playable = filterLegalSynergyPool({
+      cardCache: CACHE,
+      leader: selectedLeader,
+      baseAspect: effectiveBaseAspect,
+      format,
+      selectedSet,
+    });
+    return getCommonTraits(playable);
+  }, [aiMode, selectedLeader, effectiveBaseAspect, format, selectedSet]);
+  const effectiveBaseTrait = traits.includes(baseTrait) ? baseTrait : "";
+
+  const options = useMemo(
+    () =>
+      readSynergyOptions({
+        aiMode,
+        baseAspect: effectiveBaseAspect,
+        allowSplash,
+        useForce,
+        baseTrait: effectiveBaseTrait,
+        basePlanet: effectiveBasePlanet,
+      }),
+    [aiMode, effectiveBaseAspect, allowSplash, useForce, effectiveBaseTrait, effectiveBasePlanet]
+  );
+
   const legalPool = useMemo(() => {
     if (!selectedLeader) return [];
     return filterLegalSynergyPool({
       cardCache: CACHE,
       leader: selectedLeader,
-      baseAspect,
-      baseOptions: { allowSplash, baseTrait, basePlanet: effectiveBasePlanet, useForce },
+      baseAspect: options.baseAspect,
+      baseOptions: options,
       metaStats: META_STATS,
       format,
       selectedSet,
     });
-  }, [selectedLeader, baseAspect, allowSplash, baseTrait, effectiveBasePlanet, useForce, format, selectedSet]);
+  }, [selectedLeader, options, format, selectedSet]);
 
   /** Ask for synergy cards and, with `thenBuild`, go straight on to a deck made from them. */
   const findSynergies = async (thenBuild: boolean) => {
@@ -260,7 +301,8 @@ export default function SynergyFinderPage() {
     clearResults();
     setBusy(thenBuild ? "build" : "search");
     const run = searchRun.current;
-    const showAnswer = (analysis: SynergyAnalysisResult, from: "gemini" | "heuristic") => {
+    const showAnswer = (answer: SynergyAnalysisResult, from: "gemini" | "heuristic") => {
+      const analysis = { ...answer, baseRoll: Math.random() };
       setResult(analysis);
       setSource(from);
       setBusy(null);
@@ -279,11 +321,7 @@ export default function SynergyFinderPage() {
         signal: AbortSignal.timeout(60000),
         body: JSON.stringify({
           leaderId: selectedLeader.id,
-          baseAspect,
-          allowSplash,
-          baseTrait: baseTrait.trim() || undefined,
-          basePlanet: effectiveBasePlanet || undefined,
-          useForce,
+          ...(aiMode ? { aiMode, baseAspect: options.baseAspect } : options),
           format,
           selectedSet: format === "single_set" ? selectedSet : undefined,
         }),
@@ -311,7 +349,8 @@ export default function SynergyFinderPage() {
     showAnswer(
       buildHeuristicSynergies({
         leader: selectedLeader,
-        baseAspect,
+        baseAspect: options.baseAspect,
+        aspects: baseAspects,
         format,
         selectedSet,
         candidates: legalPool,
@@ -334,21 +373,24 @@ export default function SynergyFinderPage() {
       legalPool,
       leader: selectedLeader,
       leaderAspects: selectedLeader.aspects,
-      baseAspect,
+      baseAspect: options.baseAspect,
       recommendedBaseColor: analysis.recommendedBaseColor,
       metaStats: META_STATS,
-      allowSplash,
+      allowSplash: options.allowSplash,
     });
     const baseId = pickLegalBase({
       cardCache: CACHE,
-      baseColor: deckResult.chosenBaseColor || baseAspect,
-      basePlanet: effectiveBasePlanet,
-      useForce,
+      baseColor: deckResult.chosenBaseColor || options.baseAspect,
+      basePlanet: options.basePlanet,
+      useForce: options.useForce,
+      // A base that ignores a penalty is wasted on a deck without splash cards
+      allowSplash: deckResult.cards.some((c) => c.isSplash),
       format,
       selectedSet,
       leader: selectedLeader,
       metaStats: META_STATS,
       recommendedBaseId: analysis.recommendedBase?.id,
+      random: () => analysis.baseRoll ?? 0,
     });
     const toEntry = (c: { id: string; count: number }) => ({ id: c.id, count: c.count });
     const deck = parseSWUDBDeck(
@@ -394,7 +436,7 @@ export default function SynergyFinderPage() {
                 </span>
               </h1>
               <p className="text-xs text-slate-400 mt-0.5">
-                Pick a Leader, Base color, and format pool to uncover high-synergy cards.
+                Pick a leader and format, and the AI finds cards that work together and builds a deck.
               </p>
             </div>
           </div>
@@ -532,15 +574,15 @@ export default function SynergyFinderPage() {
               </select>
             </div>
 
-            {/* Base Color */}
+            {/* Base aspect */}
             <div className="space-y-2">
               <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                <Compass className="w-4 h-4 text-cyan-400" /> Base Color
+                <Compass className="w-4 h-4 text-cyan-400" /> Base aspect
               </label>
               <div className="flex flex-wrap gap-2">
-                {BASE_COLORS.map((color) => {
+                {BASE_ASPECT_OPTIONS.filter((o) => o.id === "Any" || baseAspects.includes(o.id)).map((color) => {
                   const cfg = ASPECT_CONFIG[color.id];
-                  const active = baseAspect === color.id;
+                  const active = effectiveBaseAspect === color.id;
                   return (
                     <button
                       key={color.id}
@@ -562,80 +604,84 @@ export default function SynergyFinderPage() {
                 })}
               </div>
 
-              {/* Base Options: Splash, Force, Trait */}
-              <div className="pt-2 space-y-2.5 border-t border-slate-800/70">
-                <div className="flex flex-wrap gap-3 text-xs">
-                  <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={allowSplash}
-                      onChange={(e) => {
-                        setAllowSplash(e.target.checked);
-                        clearResults();
-                      }}
-                      className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-cyan-500/40"
-                    />
-                    <span>Allow +2 Splash</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={useForce}
-                      onChange={(e) => {
-                        setUseForce(e.target.checked);
-                        clearResults();
-                      }}
-                      className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-cyan-500/40"
-                    />
-                    <span>Force Base</span>
-                  </label>
-                </div>
-                {showBasePlanetDropdown && (
-                  <div>
+            </div>
+
+            {/* Options */}
+            <div className="space-y-2 border-t border-slate-800/70 pt-3">
+              <Switch
+                label="AI mode"
+                checked={aiMode}
+                onChange={(on) => {
+                  setAiMode(on);
+                  clearResults();
+                }}
+                className="w-full justify-between"
+              />
+              <p className="px-1 text-xs text-slate-400">
+                {aiMode
+                  ? "The AI picks the base, splash, Force, trait and planet."
+                  : "Set these yourself. The AI follows them."}
+              </p>
+              {!aiMode && (
+                <div className="space-y-2">
+                  <Switch
+                    label="Allow +2 splash"
+                    checked={allowSplash}
+                    onChange={(on) => {
+                      setAllowSplash(on);
+                      clearResults();
+                    }}
+                    className="w-full justify-between"
+                  />
+                  <Switch
+                    label="Build around the Force"
+                    checked={useForce}
+                    onChange={(on) => {
+                      setUseForce(on);
+                      clearResults();
+                    }}
+                    className="w-full justify-between"
+                  />
+                  <label className="block space-y-1 px-1 text-xs font-semibold text-slate-300">
+                    <span>Trait</span>
                     <select
-                      value={basePlanet}
+                      value={effectiveBaseTrait}
                       onChange={(e) => {
-                        setBasePlanet(e.target.value);
+                        setBaseTrait(e.target.value);
                         clearResults();
                       }}
-                      className="w-full bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                      className={SELECT_CLASS}
                     >
-                      <option value="">Optional Base Planet (Any)</option>
-                      {basePlanets.map((planet) => (
-                        <option key={planet} value={planet}>
-                          {planet}
+                      <option value="">None</option>
+                      {traits.map((trait) => (
+                        <option key={trait} value={trait}>
+                          {trait}
                         </option>
                       ))}
                     </select>
-                  </div>
-                )}
-                <div>
-                  <input
-                    type="text"
-                    value={baseTrait}
-                    list="swu-base-traits"
-                    onChange={(e) => {
-                      setBaseTrait(e.target.value);
-                      clearResults();
-                    }}
-                    placeholder="Optional Base Trait (e.g. Rebel, Droid, Force...)"
-                    className="w-full bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder:text-slate-600"
-                  />
-                  <datalist id="swu-base-traits">
-                    <option value="REBEL" />
-                    <option value="IMPERIAL" />
-                    <option value="UNDERWORLD" />
-                    <option value="DROID" />
-                    <option value="FORCE" />
-                    <option value="JEDI" />
-                    <option value="SITH" />
-                    <option value="MANDALORIAN" />
-                    <option value="REPUBLIC" />
-                    <option value="SEPARATIST" />
-                    <option value="VEHICLE" />
-                  </datalist>
+                  </label>
+                  {showBasePlanetDropdown && (
+                    <label className="block space-y-1 px-1 text-xs font-semibold text-slate-300">
+                      <span>Planet</span>
+                      <select
+                        value={basePlanet}
+                        onChange={(e) => {
+                          setBasePlanet(e.target.value);
+                          clearResults();
+                        }}
+                        className={SELECT_CLASS}
+                      >
+                        <option value="">Any</option>
+                        {basePlanets.map((planet) => (
+                          <option key={planet} value={planet}>
+                            {planet}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
-              </div>
+              )}
             </div>
 
             <button
@@ -824,7 +870,7 @@ export default function SynergyFinderPage() {
                         </h3>
                         {result.recommendedBaseColor && (
                           <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 font-semibold">
-                            Base: {result.recommendedBaseColor}
+                            Base: {result.recommendedBaseColor === "None" ? "no aspect" : result.recommendedBaseColor}
                           </span>
                         )}
                         {source === "gemini" ? (
@@ -957,11 +1003,12 @@ export default function SynergyFinderPage() {
                           {shareableBuiltDeck?.base.name && (
                             <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
                               Base: <strong className="text-slate-100">{shareableBuiltDeck.base.name}</strong>
+                              {builtDeck.chosenBaseColor === "None" && ", no aspect"}
                             </span>
                           )}
-                          {builtDeck.chosenBaseColor && (
+                          {builtDeck.chosenBaseColor && builtDeck.chosenBaseColor !== "None" && (
                             <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-800/60 text-cyan-300 font-semibold">
-                              Base Color: {builtDeck.chosenBaseColor}
+                              Base aspect: {builtDeck.chosenBaseColor}
                             </span>
                           )}
                           <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
@@ -1034,6 +1081,12 @@ export default function SynergyFinderPage() {
                         main={shareableBuiltDeck.main}
                         side={shareableBuiltDeck.side}
                         comments={builtDeck.cardComments}
+                        extraCost={(card) =>
+                          getAspectPenalty(card.aspects, [
+                            ...shareableBuiltDeck.leader.aspects,
+                            ...shareableBuiltDeck.base.aspects,
+                          ])
+                        }
                         onPreview={setPreviewCard}
                       />
                     )}
@@ -1077,7 +1130,7 @@ export default function SynergyFinderPage() {
           <DeckShareModal
             open={showShareModal}
             deck={shareableBuiltDeck}
-            deckName={`${selectedLeader?.name || "Synergy"} (${builtDeck?.chosenBaseColor || baseAspect})`}
+            deckName={`${selectedLeader?.name || "Synergy"} (${shareableBuiltDeck.base.aspects[0] ?? shareableBuiltDeck.base.name})`}
             onClose={() => setShowShareModal(false)}
           />
         )}

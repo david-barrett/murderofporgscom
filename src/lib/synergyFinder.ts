@@ -18,7 +18,8 @@ import {
   type MetaStats,
   createUsageLookup,
   getDeckProfile,
-  getPopularBaseColor,
+  getBaseAspectUse,
+  getSplashUse,
   getUsageScore,
 } from "./metaStats";
 
@@ -73,10 +74,41 @@ export interface BaseSynergyOptions {
   allowSplash?: boolean;
   baseTrait?: string;
   basePlanet?: string;
+  /** True for a Force base, false for any other, or undefined to leave it open. */
   useForce?: boolean;
 }
 
+export interface SynergyOptions extends BaseSynergyOptions {
+  /** The AI decides everything but the base aspect, which the player can still set. */
+  aiMode: boolean;
+  /** "Any" to let the AI pick, "None" for a base with no aspect, or an aspect. */
+  baseAspect: string;
+}
+
+/**
+ * The options to follow, from the page or a request. In AI mode the others are
+ * ignored. Pages from before AI mode don't send it, so they get it if they set none.
+ */
+export function readSynergyOptions(raw: Partial<Record<keyof SynergyOptions, unknown>>): SynergyOptions {
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const baseTrait = text(raw.baseTrait);
+  const basePlanet = text(raw.basePlanet);
+  const allowSplash = raw.allowSplash === true;
+  const useForce = raw.useForce === true;
+  const wanted = text(raw.baseAspect).toLowerCase();
+  const baseAspect = BASE_ASPECTS.find((a) => a.toLowerCase() === wanted) ?? "Any";
+  const aiMode =
+    typeof raw.aiMode === "boolean"
+      ? raw.aiMode
+      : !(allowSplash || useForce || baseTrait || basePlanet);
+  return aiMode
+    ? { aiMode, baseAspect, allowSplash: true }
+    : { aiMode, baseAspect, allowSplash, useForce, baseTrait, basePlanet };
+}
+
 export interface BuiltDeckCard {
+  /** Has an aspect that the leader and base don't, so it costs more. */
+  isSplash?: boolean;
   id: string;
   name: string;
   count: number;
@@ -125,6 +157,10 @@ export interface SynergyAnalysisResult {
   recommendedCards: SynergyRecommendation[];
   /** The AI's choice from getBaseOptions. */
   recommendedBase?: { id: string; reason: string };
+  /** Picks left out because they don't fit the base aspect. */
+  droppedCards?: string[];
+  /** 0 to 1, rolled once per answer, so that building again gives the same base. */
+  baseRoll?: number;
 }
 
 /** Exclude Twin Suns sets (e.g. TS, TS26) for standard constructed/draft pools. */
@@ -364,6 +400,10 @@ export function getBasePlanetsFromCache(
   return matched.sort((a, b) => a.localeCompare(b));
 }
 
+const BASE_COLORS = ["Aggression", "Command", "Cunning", "Vigilance"];
+/** "None" is a base with no aspect, such as Lake Country. */
+export const BASE_ASPECTS = [...BASE_COLORS, "None"];
+
 const SYNERGY_KEYWORDS = [
   "ambush",
   "sentinel",
@@ -392,6 +432,12 @@ const SYNERGY_KEYWORDS = [
   "capture",
   "discard",
 ];
+
+/** What a card costs on top: 2 for each aspect icon the leader and base don't have. */
+export function getAspectPenalty(cardAspects: string[], deckAspects: string[]): number {
+  const allowed = new Set(deckAspects.map((a) => a.toLowerCase()));
+  return cardAspects.filter((a) => !allowed.has(a.toLowerCase())).length * 2;
+}
 
 function scoreCandidateSynergy(
   leaderText: string,
@@ -547,32 +593,17 @@ export function filterLegalSynergyPool(params: {
       ? raw.aspects.map(String)
       : [];
 
-    let aspectPenalty = 0;
-    if (baseAspect && baseAspect.toLowerCase() !== "any") {
-      aspectPenalty = cardAspects.filter(
-        (a) => !allowedAspects.has(a.toLowerCase())
-      ).length * 2;
-      if (aspectPenalty > 0) {
-        if (!baseOptions.allowSplash || aspectPenalty > 2) continue;
-      }
-    } else if (allowedAspects.size > 0) {
-      // "Any" base color: allow cards whose aspects match leader aspects + at most 1 base aspect (no opposite Heroism/Villainy)
-      const alignment = ["heroism", "villainy"];
-      const leaderAlignment = alignment.find((al) => allowedAspects.has(al));
-      const oppositeAlignment =
-        leaderAlignment === "heroism"
-          ? "villainy"
-          : leaderAlignment === "villainy"
-            ? "heroism"
-            : null;
-      const hasOpposite =
-        oppositeAlignment &&
-        cardAspects.some((a) => a.toLowerCase() === oppositeAlignment);
-      if (hasOpposite) {
-        if (!baseOptions.allowSplash) continue;
-        aspectPenalty = 2;
-      }
-    }
+    // "Any" allows one more aspect, whichever suits the card best.
+    const isAny = !baseAspect || baseAspect.toLowerCase() === "any";
+    const aspectPenalty =
+      isAny && allowedAspects.size === 0
+        ? 0
+        : isAny
+          ? Math.min(
+              ...BASE_COLORS.map((c) => getAspectPenalty(cardAspects, [...allowedAspects, c]))
+            )
+          : getAspectPenalty(cardAspects, [...allowedAspects]);
+    if (aspectPenalty > (baseOptions.allowSplash ? 2 : 0)) continue;
 
     // A reprinted card is one card, so only offer its first legal printing.
     const cardKey = getCardKey(raw);
@@ -631,6 +662,18 @@ export function filterLegalSynergyPool(params: {
     : candidates;
 }
 
+/** Traits with enough cards to build around, most common first. */
+export function getCommonTraits(pool: SynergyCandidate[], minCards = 5): string[] {
+  const counts = new Map<string, number>();
+  for (const trait of pool.flatMap((c) => [...new Set(c.traits)])) {
+    counts.set(trait, (counts.get(trait) ?? 0) + 1);
+  }
+  return [...counts]
+    .filter(([, count]) => count >= minCards)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([trait]) => trait);
+}
+
 /** Deterministic keyword/trait synergy fallback when LLM is unavailable. */
 export function buildHeuristicSynergies(params: {
   leader: LeaderOption;
@@ -639,16 +682,15 @@ export function buildHeuristicSynergies(params: {
   selectedSet?: string;
   candidates: SynergyCandidate[];
   metaStats?: MetaStats | null;
+  aspects?: string[];
 }): SynergyAnalysisResult {
   const { leader, format, selectedSet, metaStats } = params;
   const isAnyColor = !params.baseAspect || params.baseAspect.toLowerCase() === "any";
   // With "Any", settle on a colour first so that every pick fits in one deck.
   const baseAspect = isAnyColor
-    ? chooseBaseColor({ pool: params.candidates, leader, metaStats })
+    ? chooseBaseColor({ pool: params.candidates, leader, metaStats, aspects: params.aspects })
     : params.baseAspect;
-  const candidates = isAnyColor
-    ? scopePoolToColor(params.candidates, leader.aspects, baseAspect, false)
-    : params.candidates;
+  const candidates = scopePoolToColor(params.candidates, leader.aspects, baseAspect, false);
   const scopeLabel =
     format === "single_set"
       ? `Set ${selectedSet || "Selected"}`
@@ -658,7 +700,7 @@ export function buildHeuristicSynergies(params: {
           ? "Next Set Premier"
           : "Eternal";
 
-  const colorLabel = baseAspect;
+  const colorLabel = baseAspect === "None" ? "Leader aspect" : baseAspect;
   const usesTopDecks = candidates.some((c) => c.leaderShare);
 
   const top = candidates.slice(0, 12);
@@ -686,13 +728,11 @@ export function buildHeuristicSynergies(params: {
       reason: c.leaderShare
         ? `Played in ${Math.round(c.leaderShare * 100)}% of ${leader.name}'s recent top 8 decks${c.text ? `: "${c.text.slice(0, 90)}${c.text.length > 90 ? "..." : ""}"` : "."}`
         : c.relevanceScore > 0
-          ? `${c.isSplash ? "[Splash +2c] " : ""}Shares mechanics or traits with ${leader.name}${c.text ? `: "${c.text.slice(0, 90)}${c.text.length > 90 ? "..." : ""}"` : "."}`
-          : `${c.isSplash ? "[Splash +2c] " : ""}Legal ${c.aspects.join("/")} ${c.type.toLowerCase()} (${c.cost}c) fitting ${colorLabel} curve.`,
+          ? `Shares mechanics or traits with ${leader.name}${c.text ? `: "${c.text.slice(0, 90)}${c.text.length > 90 ? "..." : ""}"` : "."}`
+          : `Legal ${c.aspects.join("/")} ${c.type.toLowerCase()} (${c.cost}c) fitting ${colorLabel} curve.`,
     })),
   };
 }
-
-const BASE_COLORS = ["Aggression", "Command", "Cunning", "Vigilance"];
 
 /** Keep the cards a leader and base colour can play, marking splash cards. */
 function scopePoolToColor(
@@ -701,13 +741,45 @@ function scopePoolToColor(
   baseColor: string,
   allowSplash: boolean
 ): SynergyCandidate[] {
-  const allowed = new Set([...leaderAspects, baseColor].map((a) => a.toLowerCase()));
   return pool
     .map((c) => {
-      const aspectPenalty = c.aspects.filter((a) => !allowed.has(a.toLowerCase())).length * 2;
+      const aspectPenalty = getAspectPenalty(c.aspects, [...leaderAspects, baseColor]);
       return { ...c, aspectPenalty, isSplash: aspectPenalty > 0 };
     })
     .filter((c) => c.aspectPenalty <= (allowSplash ? 2 : 0));
+}
+
+/** The cards the AI may pick from, by which base aspects can play them. */
+export interface SynergyPool {
+  /** Playable with every base on offer. */
+  shared: SynergyCandidate[];
+  /** Playable only with a base of this aspect. Empty when the aspect is settled. */
+  byAspect: Array<{ aspect: string; cards: SynergyCandidate[] }>;
+  /** One aspect icon away from playable, whatever the base. */
+  splash: SynergyCandidate[];
+}
+
+/** Split a pool, which is in order of strength, keeping the best cards of each group. */
+export function groupSynergyPool(
+  pool: SynergyCandidate[],
+  leaderAspects: string[],
+  aspects: string[]
+): SynergyPool {
+  const isSettled = aspects.length === 1;
+  const fits = (c: SynergyCandidate, aspect: string) =>
+    getAspectPenalty(c.aspects, [...leaderAspects, aspect]) === 0;
+  return {
+    shared: pool.filter((c) => aspects.every((a) => fits(c, a))).slice(0, isSettled ? 450 : 170),
+    byAspect: isSettled
+      ? []
+      : aspects
+          .filter((a) => a !== "None")
+          .map((aspect) => ({
+            aspect,
+            cards: pool.filter((c) => fits(c, aspect) && !fits(c, "None")).slice(0, 70),
+          })),
+    splash: pool.filter((c) => c.isSplash && !aspects.some((a) => fits(c, a))).slice(0, isSettled ? 20 : 15),
+  };
 }
 
 /** The base colour this leader wins with, or else the one with the strongest card pool. */
@@ -716,9 +788,11 @@ export function chooseBaseColor(params: {
   leader: { name?: string; subtitle?: string; aspects?: string[] };
   metaStats?: MetaStats | null;
   recommendedCards?: SynergyRecommendation[];
+  /** The base aspects that the format has. */
+  aspects?: string[];
 }): string {
-  const { pool, leader, metaStats, recommendedCards = [] } = params;
-  const popular = getPopularBaseColor(metaStats, leader);
+  const { pool, leader, metaStats, recommendedCards = [], aspects = BASE_ASPECTS } = params;
+  const popular = getBaseAspectUse(metaStats, leader).find(([a]) => aspects.includes(a))?.[0];
   if (popular) return popular;
 
   const recIds = new Set(recommendedCards.map((r) => r.id.toUpperCase()));
@@ -744,6 +818,8 @@ export interface BaseOption {
   id: string;
   name: string;
   planet: string;
+  /** "None" for a base without one. */
+  aspect: string;
   hp: number;
   text: string;
   /** How many of this leader's top 8 decks use it, or one that plays the same. */
@@ -755,18 +831,23 @@ interface BaseParams {
   baseColor?: string;
   basePlanet?: string;
   useForce?: boolean;
+  /** False leaves out bases that only help a deck with splash cards. */
+  allowSplash?: boolean;
   format: SynergyFormat;
   selectedSet?: string;
   leader?: { name?: string; subtitle?: string };
   metaStats?: MetaStats | null;
+  /** Picks between bases that play the same. Pass a fixed one for a repeatable pick. */
+  random?: () => number;
 }
 
+const ignoresPenalty = (base: BaseOption) => /ignoring \d+ of its .*aspect penalt/i.test(base.text);
 const givesForce = (base: BaseOption) => /the force is with you/i.test(base.text);
 
 /** Every base the deck could use, within the player's Force and planet options. */
 function getLegalBases(params: BaseParams): BaseOption[] {
   const { cardCache, format, metaStats, leader } = params;
-  const color = params.baseColor?.toLowerCase() ?? "";
+  const color = params.baseColor?.toLowerCase() || "any";
   const planet = params.basePlanet?.trim().toLowerCase() ?? "";
   const targetSet = params.selectedSet?.trim().toUpperCase() ?? "";
   const todayStr = getTodayIsoDate();
@@ -796,10 +877,8 @@ function getLegalBases(params: BaseParams): BaseOption[] {
       if (!raw || String(raw.type ?? "").toUpperCase() !== "BASE") return [];
       const id = normalizeCardId(raw.id || key);
       if (!isLegal(raw, id, inFormat)) return [];
-      const aspects = (Array.isArray(raw.aspects) ? raw.aspects : []).map((a: unknown) =>
-        String(a).toLowerCase()
-      );
-      if (color && color !== "any" && !aspects.includes(color)) return [];
+      const aspect = String((Array.isArray(raw.aspects) && raw.aspects[0]) || "None");
+      if (color !== "any" && aspect.toLowerCase() !== color) return [];
       const text = String(raw.text ?? "").replace(/\s+/g, " ").trim();
       // The builder always makes 50 cards, so these bases would make it illegal or odd.
       if (/minimum deck size/i.test(text)) return [];
@@ -807,6 +886,7 @@ function getLegalBases(params: BaseParams): BaseOption[] {
         id,
         name: String(raw.name ?? ""),
         planet: String(raw.subtitle ?? ""),
+        aspect,
         hp: Number(raw.hp ?? 0),
         text,
         leaderDecks: uses.get(getCardKey(raw)) ?? 0,
@@ -821,43 +901,47 @@ function getLegalBases(params: BaseParams): BaseOption[] {
   // A single set may have no base in this colour. Any base can be used in limited.
   let bases = inFormat.length > 0 ? inFormat : list("premier");
   if (planet) bases = narrow(bases, (b) => b.planet.toLowerCase() === planet);
-  if (params.useForce) bases = narrow(bases, givesForce);
+  if (params.useForce !== undefined) {
+    bases = narrow(bases, (b) => givesForce(b) === params.useForce);
+  }
+  if (params.allowSplash === false) bases = narrow(bases, (b) => !ignoresPenalty(b));
   return bases;
 }
 
 /**
- * A short list of bases for the AI to choose from: one for each ability, and the
- * plain ones with the most HP. Bases that differ only in name are merged, unless
- * a card in the pool cares about the planet.
+ * A short list of bases to choose from: one for each ability, and the plain ones
+ * with the most HP. Of bases that play the same, a random one is listed. They only
+ * count as different for their planet if a card in the pool cares about it.
  */
 export function getBaseOptions(
-  params: BaseParams & { pool: Array<{ text?: string }> }
+  params: BaseParams & { pool?: Array<{ text?: string }> }
 ): BaseOption[] {
-  const poolText = params.pool.map((c) => c.text ?? "").join("\n").toLowerCase();
+  const { pool = [], random = Math.random } = params;
+  const poolText = pool.map((c) => c.text ?? "").join("\n").toLowerCase();
   const bases = getLegalBases(params);
-  const plainHp = Math.max(...bases.filter((b) => !b.text).map((b) => b.hp));
-  const options = new Map<string, BaseOption>();
-  const usedBy = new Map<string, number>();
+  const groups = new Map<string, BaseOption[]>();
   for (const base of bases) {
-    if (!base.text && base.hp < plainHp) continue;
+    const isWorse = (b: BaseOption) => b.aspect === base.aspect && !b.text && b.hp > base.hp;
+    if (!base.text && bases.some(isWorse)) continue;
     const matters = base.planet && poolText.includes(`${base.planet.toLowerCase()} base`);
-    const key = [base.hp, base.text, matters ? base.planet : ""].join("|");
-    const listed = options.get(key);
-    usedBy.set(key, (usedBy.get(key) ?? 0) + base.leaderDecks);
-    if (!listed || base.leaderDecks > listed.leaderDecks) options.set(key, base);
+    const key = [base.aspect, base.hp, base.text, matters ? base.planet : ""].join("|");
+    groups.set(key, [...(groups.get(key) ?? []), base]);
   }
-  return [...options].map(([key, base]) => ({ ...base, leaderDecks: usedBy.get(key) ?? 0 }));
+  const byAspect = (a: BaseOption[], b: BaseOption[]) => a[0].aspect.localeCompare(b[0].aspect);
+  return [...groups.values()].sort(byAspect).map((group) => ({
+    ...group[Math.min(group.length - 1, Math.floor(random() * group.length))],
+    leaderDecks: group.reduce((sum, b) => sum + b.leaderDecks, 0),
+  }));
 }
 
 /**
- * The AI's base if it is legal here. Otherwise the one this leader's top 8 decks
+ * The AI's base if it is legal here. Otherwise the kind this leader's top 8 decks
  * use most, or else a plain base with the most HP.
  */
 export function pickLegalBase(params: BaseParams & { recommendedBaseId?: string }): string {
-  const bases = getLegalBases(params);
-  const recommended = bases.find((b) => b.id === params.recommendedBaseId);
+  const recommended = getLegalBases(params).find((b) => b.id === params.recommendedBaseId);
   if (recommended) return recommended.id;
-  const [best] = bases.sort(
+  const [best] = getBaseOptions(params).sort(
     (a, b) =>
       b.leaderDecks - a.leaderDecks ||
       Number(givesForce(a)) - Number(givesForce(b)) ||
@@ -949,18 +1033,20 @@ function finishDeck(
  * only cards and counts, so the comments say how often top 8 decks play each card.
  */
 export function describeLinkedDeck(deck: Deck, metaStats?: MetaStats | null): BuiltDeckResult {
-  const chosenBaseColor = deck.base.aspects[0];
-  const allowed = new Set([...deck.leader.aspects, ...deck.base.aspects]);
+  const chosenBaseColor = deck.base.aspects[0] ?? "None";
+  const deckAspects = [...deck.leader.aspects, ...deck.base.aspects];
   const getUsage = metaStats ? createUsageLookup(metaStats, deck.leader, chosenBaseColor) : null;
   const cardComments: Record<string, string> = {};
   const toBuiltCard = (card: DeckCard): BuiltDeckCard => {
     const comment = getUsage ? describeTop8Use(getUsage(card), deck.leader.name) : "";
     if (comment) cardComments[normalizeCardId(card.id)] = comment;
+    const penalty = getAspectPenalty(card.aspects, deckAspects);
     return {
+      ...(penalty > 0 ? { isSplash: true } : {}),
       id: card.id,
       name: card.name || card.id,
       count: card.count,
-      cost: card.cost + card.aspects.filter((a) => !allowed.has(a)).length * 2,
+      cost: card.cost + penalty,
       type: formatCardTypeLabel(card.type),
       arena: card.arena,
       aspects: card.aspects,
@@ -1008,7 +1094,7 @@ export function buildSynergyDeck(params: {
   let scopedPool = legalPool;
   if (!chosenBaseColor) {
     chosenBaseColor =
-      BASE_COLORS.find((c) => c.toLowerCase() === params.recommendedBaseColor?.toLowerCase()) ??
+      BASE_ASPECTS.find((c) => c.toLowerCase() === params.recommendedBaseColor?.toLowerCase()) ??
       chooseBaseColor({ pool: legalPool, leader, metaStats, recommendedCards });
     scopedPool = scopePoolToColor(legalPool, leaderAspects, chosenBaseColor, allowSplash);
   }
@@ -1089,6 +1175,7 @@ export function buildSynergyDeck(params: {
       existing.count += toAdd;
     } else {
       builtMap.set(nameKey, {
+        ...(card.isSplash ? { isSplash: true } : {}),
         id: card.id,
         name: card.name,
         count: toAdd,
@@ -1122,7 +1209,15 @@ export function buildSynergyDeck(params: {
 
   // Passes 2 to 5: fill the curve, with cards from top 8 decks before any others.
   // Going slightly off the curve is better than adding an unproven card.
-  const inAspectPool = scopedPool.filter((c) => !c.isSplash);
+  // Off-aspect cards only join them if the AI splashed, this leader's decks play them
+  // so, and the deck has fewer copies of such cards than those decks do.
+  const countSplash = () =>
+    [...builtMap.values()].reduce((sum, c) => sum + (c.isSplash ? c.count : 0), 0);
+  const ownUse =
+    countSplash() > 0 && metaStats ? getSplashUse(metaStats, leader, chosenBaseColor) : null;
+  const ownSplash = new Set(ownUse?.cards.map((c) => c.key));
+  const splashRoom = () => Math.round(ownUse?.copies ?? 0) - countSplash();
+  const inAspectPool = scopedPool.filter((c) => !c.isSplash || ownSplash.has(getCardKey(c)));
   const provenPool = inAspectPool.filter(
     (c) => (c.metaScore ?? 0) > 0 || (c.optionScore ?? 0) > 0
   );
@@ -1135,7 +1230,8 @@ export function buildSynergyDeck(params: {
   for (const [pool, slack] of passes) {
     for (const card of pool) {
       if (totalCards >= targetSize) break;
-      addCopies(card, Math.round(card.averageCopies ?? 0) || 3, false, slack);
+      const copies = Math.round(card.averageCopies ?? 0) || 3;
+      addCopies(card, card.isSplash ? Math.min(copies, splashRoom()) : copies, false, slack);
     }
   }
 
@@ -1154,7 +1250,7 @@ export function buildSynergyDeck(params: {
     return score;
   };
 
-  const sideboardCandidates = [...inAspectPool].sort(
+  const sideboardCandidates = inAspectPool.filter((c) => !c.isSplash).sort(
     (a, b) => isTechOrInteraction(b) - isTechOrInteraction(a) || a.cost - b.cost
   );
 
@@ -1178,6 +1274,7 @@ export function buildSynergyDeck(params: {
     );
     addComment(card, rec);
     sideboardMap.set(nameKey, {
+      ...(card.isSplash ? { isSplash: true } : {}),
       id: card.id,
       name: card.name,
       count: toAdd,

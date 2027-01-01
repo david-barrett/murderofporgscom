@@ -3,18 +3,21 @@ import cardCache from "../data/card-cache.json";
 import metaDecks from "../data/meta-decks-v2.json";
 import { decodeDeckLinkToken, encodeDeckLinkToken } from "./deckProto";
 import { type CardCache, parseSWUDBDeck } from "./decks";
-import { buildMetaStats } from "./metaStats";
+import { buildMetaStats, getBaseAspectUse, getSplashUse } from "./metaStats";
 import {
   buildHeuristicSynergies,
   buildSynergyDeck,
   describeLinkedDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
+  getAspectPenalty,
   getBasePlanetsFromCache,
+  getCommonTraits,
   getLeadersFromCache,
   hasNextPremierPool,
   getBaseOptions,
   pickLegalBase,
+  readSynergyOptions,
 } from "./synergyFinder";
 
 const sampleCache: CardCache = {
@@ -466,6 +469,97 @@ describe("describeLinkedDeck", () => {
   });
 });
 
+describe("reading the options", () => {
+  it("ignores all but the base aspect in AI mode", () => {
+    expect(
+      readSynergyOptions({ aiMode: true, baseAspect: "Command", allowSplash: false, useForce: true, baseTrait: "JEDI", basePlanet: "Endor" })
+    ).toEqual({ aiMode: true, baseAspect: "Command", allowSplash: true });
+  });
+
+  it("treats a request from before AI mode as manual only if it sets an option", () => {
+    const old = { baseAspect: "Any", allowSplash: false, useForce: false };
+    expect(readSynergyOptions(old).aiMode).toBe(true);
+    expect(readSynergyOptions({ ...old, useForce: true })).toMatchObject({ aiMode: false, useForce: true, allowSplash: false });
+    expect(readSynergyOptions({ ...old, baseTrait: " JEDI " })).toMatchObject({ aiMode: false, baseTrait: "JEDI" });
+  });
+
+  it("falls back to AI picks for an unknown aspect or wrong types", () => {
+    expect(readSynergyOptions({ baseAspect: "none", baseTrait: 3 }).baseAspect).toBe("None");
+    expect(readSynergyOptions({ baseAspect: "Heroism" }).baseAspect).toBe("Any");
+  });
+});
+
+describe("splashing and bases with no aspect", () => {
+  const cache = cardCache as CardCache;
+  const metaStats = buildMetaStats(metaDecks, cache);
+  const wicket = getLeadersFromCache(cache).find((l) => l.id === "HMW_014")!;
+  const shared = { cardCache: cache, format: "premier" as const, metaStats };
+  const legalPool = filterLegalSynergyPool({
+    ...shared, leader: wicket, baseAspect: "Any", baseOptions: { allowSplash: true },
+  });
+  const build = (color: string, recIds: string[] = [], allowSplash = true) =>
+    buildSynergyDeck({
+      legalPool, metaStats, allowSplash, leader: wicket, leaderAspects: wicket.aspects, baseAspect: "Any",
+      recommendedBaseColor: color,
+      recommendedCards: recIds.map((id) => ({ id, name: cache[id].name, role: "Core Synergy", reason: "Good", copies: 9 })),
+    });
+  const penalty = (card: { aspects: string[] }, color: string) => getAspectPenalty(card.aspects, [...wicket.aspects, color]);
+  const splash = legalPool.find((c) => penalty(c, "Command") === 2 && (c.leaderShare ?? 0) > 0)!;
+
+  it("only adds off-aspect cards when the AI splashes", () => {
+    expect(build("Command").cards.some((c) => c.isSplash)).toBe(false);
+    expect(build("Command", [splash.id], false).cards.some((c) => c.isSplash)).toBe(false);
+
+    const deck = build("Command", [splash.id]);
+    const added = deck.cards.find((c) => c.id === splash.id);
+    expect(added).toMatchObject({ isSplash: true, count: 3, cost: splash.cost + 2 });
+    expect(deck.totalCards).toBe(50);
+    // Any others are cards that this leader's own decks splash, and no more copies than they play
+    const use = getSplashUse(metaStats, wicket, "Command");
+    const own = use.cards.map((c) => c.name);
+    const copies = deck.cards.reduce((sum, c) => sum + (c.isSplash ? c.count : 0), 0);
+    expect(copies).toBeLessThanOrEqual(Math.max(3, Math.round(use.copies)));
+    for (const card of deck.cards.filter((c) => c.isSplash && c.id !== splash.id)) expect(own).toContain(card.name);
+  });
+
+  it("ignores a base that ignores a penalty when nothing is splashed", () => {
+    const params = { ...shared, leader: wicket, baseColor: "Command", recommendedBaseId: "" };
+    params.recommendedBaseId = pickLegalBase(params);
+    expect(cache[params.recommendedBaseId].text).toMatch(/ignoring/i);
+    expect(pickLegalBase({ ...params, allowSplash: true })).toBe(params.recommendedBaseId);
+    expect(cache[pickLegalBase({ ...params, allowSplash: false })].text ?? "").not.toMatch(/ignoring/i);
+  });
+
+  it("builds on Lake Country with only the leader's aspects", () => {
+    const deck = build("None");
+    expect(deck.chosenBaseColor).toBe("None");
+    expect(deck.totalCards).toBe(50);
+    expect([...deck.cards, ...deck.sideboard].every((c) => penalty(c, "None") === 0)).toBe(true);
+    const baseId = pickLegalBase({ ...shared, leader: wicket, baseColor: "None" });
+    expect(cache[baseId].name).toBe("Lake Country");
+
+    const toEntry = ({ id, count }: { id: string; count: number }) => ({ id, count });
+    const { token } = encodeDeckLinkToken(
+      parseSWUDBDeck({ leader: { id: wicket.id, count: 1 }, base: { id: baseId, count: 1 }, deck: deck.cards.map(toEntry), sideboard: [] }, cache)
+    );
+    const linked = decodeDeckLinkToken(token, cache).deck;
+    expect(linked.base.name).toBe("Lake Country");
+    expect(describeLinkedDeck(linked, metaStats)).toMatchObject({ chosenBaseColor: "None", totalCards: 50 });
+  });
+
+  it("counts top 8 decks without a base aspect for their own leader", () => {
+    const boba = metaStats.decks.find((d) => d.baseColor === "")!.deck.leader;
+    expect(Object.fromEntries(getBaseAspectUse(metaStats, boba)).None).toBe(2);
+  });
+
+  it("lists common traits, most common first", () => {
+    const traits = getCommonTraits(legalPool);
+    const count = (trait: string) => legalPool.filter((c) => c.traits.includes(trait)).length;
+    expect(count(traits[0])).toBeGreaterThanOrEqual(count(traits[1]));
+    expect(traits.every((t) => count(t) >= 5)).toBe(true);
+  });
+});
+
 describe("choosing a base", () => {
   const cache = cardCache as CardCache;
   const metaStats = buildMetaStats(metaDecks, cache);
@@ -484,8 +578,8 @@ describe("choosing a base", () => {
   });
 
   it("follows the leader's own top 8 decks", () => {
-    expect(cache[pickLegalBase(params("LOF_002", "Cunning"))].name).toBe("Crystal Caves");
-    expect(cache[pickLegalBase(params("HMW_014", "Command"))].name).toBe("Imperial Command Complex");
+    expect(cache[pickLegalBase(params("LOF_002", "Cunning"))].text).toMatch(/the force is with you/i);
+    expect(cache[pickLegalBase(params("HMW_014", "Command"))].text).toMatch(/ignoring/i);
   });
 
   it("keeps to the Force and planet options", () => {
@@ -498,11 +592,30 @@ describe("choosing a base", () => {
 
   it("uses the AI's base if it fits, and ignores any other", () => {
     const pick = (recommendedBaseId?: string, options = {}) =>
-      pickLegalBase({ ...params("JTL_018", "Cunning", options), recommendedBaseId });
+      pickLegalBase({ ...params("JTL_018", "Cunning", options), recommendedBaseId, random: () => 0 });
     expect(pick("TWI_028")).toBe("TWI_028");
     expect(pick("SOR_020")).toBe(pick()); // a Vigilance base
     expect(pick("XXX_999")).toBe(pick());
     expect(isForce(pick("TWI_028", { useForce: true }))).toBe(true);
+  });
+
+  it("picks at random, but only between bases that play the same", () => {
+    const plays = (id: string) => [cache[id].aspects, cache[id].hp, cache[id].text ?? ""].join();
+    const rolls = Array.from({ length: 40 }, (_, i) => () => i / 40);
+    for (const [leaderId, color] of [["JTL_018", "Cunning"], ["HMW_014", "Command"]]) {
+      const picks = rolls.map((random) => pickLegalBase({ ...params(leaderId, color), random }));
+      expect(new Set(picks).size).toBeGreaterThan(1);
+      expect(new Set(picks.map(plays)).size).toBe(1);
+      // The same roll gives the same base
+      expect(rolls.map((random) => pickLegalBase({ ...params(leaderId, color), random }))).toEqual(picks);
+    }
+    const listed = rolls.map((random) => getBaseOptions({ ...params("JTL_018", "Cunning"), random }));
+    expect(new Set(listed.map((l) => l.map((b) => plays(b.id)).join("|"))).size).toBe(1);
+    expect(new Set(listed.map((l) => l.find((b) => !b.text)?.id)).size).toBeGreaterThan(1);
+    const planets = rolls.map((random) =>
+      cache[pickLegalBase({ ...params("JTL_018", "Cunning", { basePlanet: "Tatooine" }), random })].subtitle
+    );
+    expect(new Set(planets)).toEqual(new Set(["Tatooine"]));
   });
 
   it("offers each ability once, and a planet only when a card cares about it", () => {
