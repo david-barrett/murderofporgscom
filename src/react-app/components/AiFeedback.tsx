@@ -20,11 +20,20 @@ function getVisitorId(): string {
 }
 
 /**
- * Good/bad rating and an optional comment for one AI answer. Give it
+ * A yes/no question and an optional comment for one AI answer. Yes is saved as a
+ * "good" rating and no as "bad". Give it
  * `key={traceId}` so that it resets when a new answer arrives. With `builtDeck`,
  * the rating is for the deck built from that answer, and is saved with its list.
  */
-export function AiFeedback({ traceId, builtDeck }: { traceId: string; builtDeck?: string }) {
+export function AiFeedback({
+  traceId,
+  question,
+  builtDeck,
+}: {
+  traceId: string;
+  question: string;
+  builtDeck?: string;
+}) {
   const [rating, setRating] = useState<AiFeedbackRating | null>(null);
   const [comment, setComment] = useState("");
   const [status, setStatus] = useState<"idle" | "saving" | "rated" | "commented" | "error">("idle");
@@ -70,11 +79,9 @@ export function AiFeedback({ traceId, builtDeck }: { traceId: string; builtDeck?
   return (
     <div className="bg-slate-950/90 border border-slate-800/90 rounded-xl p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-slate-300 font-semibold mr-1">
-          {builtDeck ? "Is this a good deck?" : "Was this AI answer useful?"}
-        </span>
-        {ratingButton("good", "Good", "bg-emerald-950 text-emerald-300 border-emerald-700")}
-        {ratingButton("bad", "Bad", "bg-red-950 text-red-300 border-red-700")}
+        <span className="text-slate-300 font-semibold mr-1">{question}</span>
+        {ratingButton("good", "Yes", "bg-emerald-950 text-emerald-300 border-emerald-700")}
+        {ratingButton("bad", "No", "bg-red-950 text-red-300 border-red-700")}
         <span role="status" className="text-[11px]">
           {status === "saving" && <span className="text-slate-400">Saving...</span>}
           {(status === "rated" || status === "commented") && (

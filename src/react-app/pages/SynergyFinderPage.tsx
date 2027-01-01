@@ -973,7 +973,11 @@ export default function SynergyFinderPage() {
                     </div>
 
                     {source === "gemini" && traceId && (
-                      <AiFeedback key={traceId} traceId={traceId} />
+                      <AiFeedback
+                        key={traceId}
+                        traceId={traceId}
+                        question="Did the AI find good synergies?"
+                      />
                     )}
                   </div>
                 ) : (
@@ -1081,6 +1085,7 @@ export default function SynergyFinderPage() {
                       <AiFeedback
                         key={`${traceId}-deck`}
                         traceId={traceId}
+                        question="Did the AI build a good deck?"
                         builtDeck={shareableBuiltDeck && getMeleeDecklist(shareableBuiltDeck)}
                       />
                     )}

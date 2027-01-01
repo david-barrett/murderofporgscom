@@ -1362,7 +1362,11 @@ const mainDeckPool = useMemo(
                     )}
 
                     {aiSource === 'gemini' && aiTraceId && (
-                      <AiFeedback key={aiTraceId} traceId={aiTraceId} />
+                      <AiFeedback
+                        key={aiTraceId}
+                        traceId={aiTraceId}
+                        question="Did the AI grade this deck fairly?"
+                      />
                     )}
                   </div>
                 ) : (
