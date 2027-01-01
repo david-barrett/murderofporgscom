@@ -1,6 +1,9 @@
 import {
   type CardCache,
+  type Deck,
+  type DeckCard,
   type RawCard,
+  formatCardTypeLabel,
   getCardImageUrl,
   getLeaderBackImageUrl,
   normalizeCardId,
@@ -834,12 +837,85 @@ const DEFAULT_CURVE: Record<string, number> = {
 const MAX_RECOMMENDED_SHARE = 0.8;
 
 /** How often top 8 decks play a card, for cards the AI didn't comment on. */
-function describeTop8Use(card: SynergyCandidate, leaderName = "this leader"): string {
+function describeTop8Use(
+  card: Pick<SynergyCandidate, "leaderShare" | "overallShare">,
+  leaderName = "this leader"
+): string {
   const say = (share: number, whose: string) =>
     share > 0 ? `In ${Math.max(1, Math.round(share * 100))}% of ${whose} top 8 decks.` : "";
   return (
     say(card.leaderShare ?? 0, `recent ${leaderName}`) || say(card.overallShare ?? 0, "all recent")
   );
+}
+
+const sortBuiltCards = (cards: Iterable<BuiltDeckCard>) =>
+  [...cards].sort(
+    (a, b) => a.cost - b.cost || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+  );
+
+/** Add the totals, curve and text to a list of cards, whose costs include any aspect penalty. */
+function finishDeck(
+  parts: Pick<BuiltDeckResult, "chosenBaseColor" | "cards" | "sideboard" | "cardComments">
+): BuiltDeckResult {
+  const cards = sortBuiltCards(parts.cards);
+  const sideboard = sortBuiltCards(parts.sideboard);
+  const sum = (list: BuiltDeckCard[]) => list.reduce((total, c) => total + c.count, 0);
+  const countType = (type: string) => sum(cards.filter((c) => c.type === type));
+  const toText = (list: BuiltDeckCard[]) =>
+    list.map((c) => `${c.count}x ${c.name} (${c.id})`).join("\n");
+
+  const curve: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0, "6+": 0 };
+  for (const c of cards) curve[costBucketKey(c.cost)] += c.count;
+  const sideboardCount = sum(sideboard);
+
+  return {
+    ...parts,
+    cards,
+    sideboard,
+    totalCards: sum(cards),
+    sideboardCount,
+    unitCount: countType("Unit"),
+    eventCount: countType("Event"),
+    upgradeCount: countType("Upgrade"),
+    curve,
+    exportText:
+      sideboard.length > 0
+        ? `${toText(cards)}\n\nSideboard (${sideboardCount}):\n${toText(sideboard)}`
+        : toText(cards),
+  };
+}
+
+/**
+ * Show a deck from a link as a built deck, without changing its cards. Links hold
+ * only cards and counts, so the comments say how often top 8 decks play each card.
+ */
+export function describeLinkedDeck(deck: Deck, metaStats?: MetaStats | null): BuiltDeckResult {
+  const chosenBaseColor = deck.base.aspects[0];
+  const allowed = new Set([...deck.leader.aspects, ...deck.base.aspects]);
+  const getUsage = metaStats ? createUsageLookup(metaStats, deck.leader, chosenBaseColor) : null;
+  const cardComments: Record<string, string> = {};
+  const toBuiltCard = (card: DeckCard): BuiltDeckCard => {
+    const comment = getUsage ? describeTop8Use(getUsage(card), deck.leader.name) : "";
+    if (comment) cardComments[normalizeCardId(card.id)] = comment;
+    return {
+      id: card.id,
+      name: card.name,
+      count: card.count,
+      cost: card.cost + card.aspects.filter((a) => !allowed.has(a)).length * 2,
+      type: formatCardTypeLabel(card.type),
+      arena: card.arena,
+      aspects: card.aspects,
+      imageUrl: getCardImageUrl(card),
+      isSynergyPick: false,
+      set: card.set,
+    };
+  };
+  return finishDeck({
+    chosenBaseColor,
+    cards: deck.main.map(toBuiltCard),
+    sideboard: deck.side.map(toBuiltCard),
+    cardComments,
+  });
 }
 
 /**
@@ -1004,10 +1080,6 @@ export function buildSynergyDeck(params: {
     }
   }
 
-  const cards = Array.from(builtMap.values()).sort(
-    (a, b) => a.cost - b.cost || a.name.localeCompare(b.name)
-  );
-
   // Build up to a 10-card sideboard (tech/removal/sentinel/flex), respecting main+side copy limits
   const SIDEBOARD_TARGET = 10;
   const sideboardMap = new Map<string, BuiltDeckCard>();
@@ -1060,32 +1132,10 @@ export function buildSynergyDeck(params: {
     });
   }
 
-  const sideboard = Array.from(sideboardMap.values()).sort(
-    (a, b) => a.cost - b.cost || a.name.localeCompare(b.name)
-  );
-
-  const mainText = cards
-    .map((c) => `${c.count}x ${c.name} (${c.id})`)
-    .join("\n");
-  const sideText = sideboard
-    .map((c) => `${c.count}x ${c.name} (${c.id})`)
-    .join("\n");
-  const exportText =
-    sideboard.length > 0
-      ? `${mainText}\n\nSideboard (${sideboardCount}):\n${sideText}`
-      : mainText;
-
-  return {
+  return finishDeck({
     chosenBaseColor,
-    cards,
-    sideboard,
-    totalCards,
-    sideboardCount,
-    unitCount: typeCounts.Unit,
-    eventCount: typeCounts.Event,
-    upgradeCount: typeCounts.Upgrade,
-    curve,
-    exportText,
+    cards: [...builtMap.values()],
+    sideboard: [...sideboardMap.values()],
     cardComments,
-  };
+  });
 }

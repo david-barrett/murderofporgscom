@@ -1,5 +1,4 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { 
   Cpu, Database, TrendingUp, Swords, 
   CheckCircle2, AlertTriangle, ArrowRightLeft, BarChart3, Sparkles, Crosshair, FileText,
@@ -16,6 +15,7 @@ import { DeckGallery } from '../components/DeckGallery';
 import { AiFeedback } from '../components/AiFeedback';
 import { decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
+import { useDeckAddress } from '../lib/useDeckAddress';
 import {
   type CardCache,
   type Deck,
@@ -171,7 +171,6 @@ export default function DeckGrader() {
 
   const resolvedCards: Record<string, any> = cardCache || {};
 
-  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedPreset, setSelectedPreset] = useState<string>(defaultKey);
   const presetGroups = useMemo(
     () => groupPresets(metaDecks, resolvedCards),
@@ -184,30 +183,21 @@ export default function DeckGrader() {
   const [showShareModal, setShowShareModal] = useState(false);
 
   // ── Page address ──
-  // ?d= holds the deck and ?tab= the open tab, so the address always links to
-  // what's on screen. Changes replace the address rather than adding history.
-  const urlToken = searchParams.get('d');
+  // ?d= holds the deck and ?tab= the open tab.
+  const { searchParams, updateAddress } = useDeckAddress((token) => {
+    if (token) loadLinkedDeck(token);
+    // Opened without a deck: put the one on screen in the address
+    else if (selectedMetaDeck) updateUrl(selectedMetaDeck, activeTab);
+  });
   const urlTab = searchParams.get('tab');
   const activeTab = urlTab && TAB_IDS.includes(urlTab) ? urlTab : 'overview';
-  // The `d` value for the deck on screen, so the page doesn't load its own change.
-  const shownToken = useRef<string | null>(null);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const updateUrl = (source: any, tab: string) => {
-    const token = source ? getDeckToken(source, resolvedCards) : null;
-    shownToken.current = token;
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (token) next.set('d', token);
-        else next.delete('d');
-        if (tab === 'overview') next.delete('tab');
-        else next.set('tab', tab);
-        return next;
-      },
-      { replace: true }
-    );
-  };
+  const updateUrl = (source: any, tab: string) =>
+    updateAddress(source ? getDeckToken(source, resolvedCards) : null, (params) => {
+      if (tab === 'overview') params.delete('tab');
+      else params.set('tab', tab);
+    });
 
   const setActiveTab = (tab: string) => updateUrl(selectedMetaDeck, tab);
 
@@ -218,16 +208,7 @@ export default function DeckGrader() {
     updateUrl(source, activeTab);
   };
 
-  // Load the deck from ?d= when the page opens or the address is changed by hand.
-  // With no ?d=, add the deck on screen to the address instead.
-  useEffect(() => {
-    if (!urlToken) {
-      // Opened without a deck: put the one on screen in the address
-      if (selectedMetaDeck) updateUrl(selectedMetaDeck, activeTab);
-      return;
-    }
-    if (urlToken === shownToken.current) return;
-    shownToken.current = urlToken;
+  const loadLinkedDeck = (urlToken: string) => {
     try {
       // A saved meta deck keeps its name and author
       const presetKey = Object.keys(metaDecks).find(
@@ -244,9 +225,7 @@ export default function DeckGrader() {
         err instanceof Error ? `Invalid shared deck link: ${err.message}` : 'Invalid shared deck link'
       );
     }
-    // Run only when the deck in the address changes, not on every deck or tab change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlToken, metaDecks, resolvedCards]);
+  };
 
   // Resolve the full Deck directly from selectedMetaDeck + cardCache JSON
   const currentDeck = useMemo<Deck>(() => {

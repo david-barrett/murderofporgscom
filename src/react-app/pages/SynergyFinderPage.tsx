@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -23,6 +23,7 @@ import { DeckShareModal } from "../components/DeckShareModal";
 import { DeckGallery } from "../components/DeckGallery";
 import { AiFeedback } from "../components/AiFeedback";
 import { ASPECT_CONFIG } from "../lib/consts";
+import { useDeckAddress } from "../lib/useDeckAddress";
 import {
   type CardCache,
   type Deck,
@@ -36,6 +37,7 @@ import {
   type SynergyFormat,
   buildHeuristicSynergies,
   buildSynergyDeck,
+  describeLinkedDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
   getAvailableSets,
@@ -44,7 +46,7 @@ import {
   hasNextPremierPool,
   pickLegalBase,
 } from "../../lib/synergyFinder";
-import { encodeDeckLinkToken } from "../../lib/deckProto";
+import { decodeDeckLinkToken, encodeDeckLinkToken } from "../../lib/deckProto";
 import { findCardData } from "../../lib/deckGrader";
 import { buildMetaStats } from "../../lib/metaStats";
 import cardCache from "../../data/card-cache.json";
@@ -88,6 +90,21 @@ const BASE_FORMAT_OPTIONS: Array<{
   },
 ];
 
+/** The built deck on screen. The token is null if it has a card that links can't hold. */
+interface BuiltDeckView {
+  result: BuiltDeckResult;
+  deck: Deck;
+  token: string | null;
+}
+
+function createDeckView(result: BuiltDeckResult, deck: Deck): BuiltDeckView {
+  try {
+    return { result, deck, token: encodeDeckLinkToken(deck).token };
+  } catch {
+    return { result, deck, token: null };
+  }
+}
+
 export default function SynergyFinderPage() {
   const leaders = useMemo(() => getLeadersFromCache(CACHE), []);
   const sets = useMemo(() => getAvailableSets(CACHE), []);
@@ -112,18 +129,68 @@ export default function SynergyFinderPage() {
   const [traceId, setTraceId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<SynergyAnalysisResult | null>(null);
-  const [builtDeck, setBuiltDeck] = useState<BuiltDeckResult | null>(null);
+  const [linkError, setLinkError] = useState(false);
+  const [built, setBuilt] = useState<BuiltDeckView | null>(null);
+  const builtDeck = built?.result;
+  const shareableBuiltDeck = built?.deck;
   const [copiedDeck, setCopiedDeck] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [previewCard, setPreviewCard] = useState<CardPreviewState | null>(null);
 
-  const clearResults = () => {
+  // Counts searches, so a reply that arrives after the options changed is ignored.
+  const searchRun = useRef(0);
+
+  const { updateAddress } = useDeckAddress((token) => {
+    if (token) openLinkedDeck(token);
+    // The page's own menu link has no deck, so put the one on screen back
+    else if (built?.token) updateAddress(built.token);
+  });
+
+  const clearScreen = () => {
+    searchRun.current++;
+    setIsLoading(false);
     setResult(null);
     setSource(null);
     setErrorMsg(null);
-    setBuiltDeck(null);
+    setLinkError(false);
+    setBuilt(null);
     setCopiedDeck(false);
     setShowShareModal(false);
+  };
+
+  const clearResults = () => {
+    clearScreen();
+    updateAddress(null);
+  };
+
+  /** Show the deck from a link as it is, and select its leader and base colour. */
+  const openLinkedDeck = (token: string) => {
+    clearScreen();
+    try {
+      const { deck } = decodeDeckLinkToken(token, CACHE);
+      const leader = leaders.find((l) => l.id === deck.leader.id);
+      const cards = [deck.base, ...deck.main, ...deck.side];
+      if (!leader || deck.main.length === 0 || cards.some((c) => !c.name)) {
+        throw new Error("The link has cards this page doesn't know");
+      }
+
+      const isIn = (f: SynergyFormat) => filterLeadersByFormat([leader], f, selectedSet).length > 0;
+      const nextFormat = [format, "premier" as const, "eternal" as const].find(isIn);
+      setFormat(nextFormat ?? "single_set");
+      if (!nextFormat) setSelectedSet(leader.set);
+      setLeaderSearch("");
+      setSelectedLeaderId(leader.id);
+      const color = deck.base.aspects[0];
+      setBaseAspect(BASE_COLORS.some((c) => c.id === color) ? color : "Any");
+      setAllowSplash(false);
+      setUseForce(false);
+      setBaseTrait("");
+      setBasePlanet("");
+      setBuilt({ result: describeLinkedDeck(deck, META_STATS), deck, token });
+    } catch (err) {
+      console.warn("Could not open the deck link:", err);
+      setLinkError(true);
+    }
   };
 
   const formatFilteredLeaders = useMemo(
@@ -158,37 +225,7 @@ export default function SynergyFinderPage() {
   const showBasePlanetDropdown = basePlanets.length > 0;
   const effectiveBasePlanet = showBasePlanetDropdown ? basePlanet : "";
 
-  const shareableBuiltDeck = useMemo<Deck | null>(() => {
-    if (!builtDeck || !selectedLeader) return null;
-    const baseId = pickLegalBase({
-      cardCache: CACHE,
-      baseColor: builtDeck.chosenBaseColor || baseAspect,
-      basePlanet: effectiveBasePlanet,
-      useForce,
-      format,
-      selectedSet,
-      leader: selectedLeader,
-      metaStats: META_STATS,
-    });
-    return parseSWUDBDeck(
-      {
-        leader: { id: selectedLeader.id, count: 1 },
-        base: { id: baseId, count: 1 },
-        deck: builtDeck.cards.map((c) => ({ id: c.id, count: c.count })),
-        sideboard: builtDeck.sideboard.map((c) => ({ id: c.id, count: c.count })),
-      },
-      CACHE
-    );
-  }, [builtDeck, selectedLeader, baseAspect, effectiveBasePlanet, useForce, format, selectedSet]);
-
-  const graderLink = useMemo(() => {
-    if (!shareableBuiltDeck) return null;
-    try {
-      return `/deckgrader?d=${encodeDeckLinkToken(shareableBuiltDeck).token}`;
-    } catch {
-      return null;
-    }
-  }, [shareableBuiltDeck]);
+  const graderLink = built?.token ? `/deckgrader?d=${built.token}` : null;
 
   const legalPool = useMemo(() => {
     if (!selectedLeader) return [];
@@ -205,12 +242,9 @@ export default function SynergyFinderPage() {
 
   const handleFindSynergies = async () => {
     if (!selectedLeader) return;
+    clearResults();
     setIsLoading(true);
-    setResult(null);
-    setSource(null);
-    setErrorMsg(null);
-    setBuiltDeck(null);
-    setCopiedDeck(false);
+    const run = searchRun.current;
 
     try {
       const res = await fetch("/api/synergy", {
@@ -230,6 +264,7 @@ export default function SynergyFinderPage() {
       });
 
       const data = await res.json().catch(() => ({}));
+      if (run !== searchRun.current) return;
       if (res.ok && data.success && data.analysis) {
         setResult(data.analysis as SynergyAnalysisResult);
         setSource("gemini");
@@ -242,6 +277,7 @@ export default function SynergyFinderPage() {
         setErrorMsg(data.error);
       }
     } catch (err) {
+      if (run !== searchRun.current) return;
       setErrorMsg(
         err instanceof Error ? err.message : "Could not reach /api/synergy"
       );
@@ -260,6 +296,43 @@ export default function SynergyFinderPage() {
     );
     setSource("heuristic");
     setIsLoading(false);
+  };
+
+  const handleBuildDeck = () => {
+    if (!result || !selectedLeader) return;
+    const deckResult = buildSynergyDeck({
+      recommendedCards: result.recommendedCards,
+      legalPool,
+      leader: selectedLeader,
+      leaderAspects: selectedLeader.aspects,
+      baseAspect,
+      recommendedBaseColor: result.recommendedBaseColor,
+      metaStats: META_STATS,
+      allowSplash,
+    });
+    const baseId = pickLegalBase({
+      cardCache: CACHE,
+      baseColor: deckResult.chosenBaseColor || baseAspect,
+      basePlanet: effectiveBasePlanet,
+      useForce,
+      format,
+      selectedSet,
+      leader: selectedLeader,
+      metaStats: META_STATS,
+    });
+    const toEntry = (c: { id: string; count: number }) => ({ id: c.id, count: c.count });
+    const deck = parseSWUDBDeck(
+      {
+        leader: { id: selectedLeader.id, count: 1 },
+        base: { id: baseId, count: 1 },
+        deck: deckResult.cards.map(toEntry),
+        sideboard: deckResult.sideboard.map(toEntry),
+      },
+      CACHE
+    );
+    const view = createDeckView(deckResult, deck);
+    setBuilt(view);
+    updateAddress(view.token);
   };
 
   return (
@@ -292,6 +365,16 @@ export default function SynergyFinderPage() {
             Candidate Pool: <span className="font-bold text-cyan-400">{legalPool.length}</span> legal cards
           </div>
         </header>
+
+        {linkError && (
+          <div
+            role="alert"
+            className="bg-red-950/60 border border-red-800/80 rounded-xl p-3.5 text-xs text-red-200 flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            This deck link doesn't work. Check that you copied all of it, or pick a leader below.
+          </div>
+        )}
 
         {/* CONTROLS & LEADER PREVIEW */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -686,20 +769,7 @@ export default function SynergyFinderPage() {
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  setBuiltDeck(
-                    buildSynergyDeck({
-                      recommendedCards: result.recommendedCards,
-                      legalPool,
-                      leader: selectedLeader ?? undefined,
-                      leaderAspects: selectedLeader?.aspects,
-                      baseAspect,
-                      recommendedBaseColor: result.recommendedBaseColor,
-                      metaStats: META_STATS,
-                      allowSplash,
-                    })
-                  )
-                }
+                onClick={handleBuildDeck}
                 className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-md cursor-pointer inline-flex items-center gap-1.5"
               >
                 <Hammer size={14} />

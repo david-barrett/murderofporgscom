@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { type CardCache } from "./decks";
+import cardCache from "../data/card-cache.json";
+import metaDecks from "../data/meta-decks-v2.json";
+import { decodeDeckLinkToken, encodeDeckLinkToken } from "./deckProto";
+import { type CardCache, parseSWUDBDeck } from "./decks";
+import { buildMetaStats } from "./metaStats";
 import {
   buildHeuristicSynergies,
   buildSynergyDeck,
+  describeLinkedDeck,
   filterLeadersByFormat,
   filterLegalSynergyPool,
   getBasePlanetsFromCache,
   getLeadersFromCache,
   hasNextPremierPool,
+  pickLegalBase,
 } from "./synergyFinder";
 
 const sampleCache: CardCache = {
@@ -412,5 +418,49 @@ describe("baseOptions & buildSynergyDeck", () => {
     for (const sb of deck.sideboard) {
       expect(mainNames.has(sb.name)).toBe(false);
     }
+  });
+});
+
+describe("describeLinkedDeck", () => {
+  const cache = cardCache as CardCache;
+  const metaStats = buildMetaStats(metaDecks, cache);
+
+  // Wicket has top 8 decks. Splash cards cost 2 more, which the link must keep too.
+  it.each([
+    ["HMW_014", false],
+    ["HMW_014", true],
+    ["JTL_016", false],
+  ])("shows the deck built for %s again from its link (splash: %s)", (leaderId, allowSplash) => {
+    const leader = getLeadersFromCache(cache).find((l) => l.id === leaderId)!;
+    const legalPool = filterLegalSynergyPool({
+      cardCache: cache, leader, baseAspect: "Command", baseOptions: { allowSplash }, format: "premier", metaStats,
+    });
+    const splash = legalPool.filter((c) => c.isSplash).slice(0, 2);
+    const built = buildSynergyDeck({
+      recommendedCards: splash.map((c) => ({ id: c.id, name: c.name, role: "Finisher", reason: "Strong." })),
+      legalPool, leader, leaderAspects: leader.aspects, baseAspect: "Command", allowSplash, metaStats,
+    });
+    expect(splash).toHaveLength(allowSplash ? 2 : 0);
+    const baseId = pickLegalBase({ cardCache: cache, baseColor: "Command", format: "premier", leader, metaStats });
+    const deck = parseSWUDBDeck(
+      { leader: { id: leaderId }, base: { id: baseId }, deck: built.cards, sideboard: built.sideboard },
+      cache
+    );
+
+    const linked = decodeDeckLinkToken(encodeDeckLinkToken(deck).token, cache).deck;
+    const shown = describeLinkedDeck(linked, metaStats);
+
+    expect(linked.leader.id).toBe(leaderId);
+    expect(linked.base.id).toBe(baseId);
+    const { cardComments, ...facts } = shown;
+    const withoutPicks = (cards: typeof built.cards) => cards.map((c) => ({ ...c, isSynergyPick: false }));
+    expect(facts).toEqual({
+      ...built,
+      cards: withoutPicks(built.cards),
+      sideboard: withoutPicks(built.sideboard),
+      cardComments: undefined,
+    });
+    expect(Object.values(cardComments).length).toBeGreaterThan(0);
+    expect(Object.values(cardComments).join()).not.toContain("Synergy pick");
   });
 });
