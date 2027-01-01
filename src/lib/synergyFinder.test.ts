@@ -414,8 +414,6 @@ describe("baseOptions & buildSynergyDeck", () => {
     // Upgrades are optional: whether a deck runs any depends on the deck.
     expect(deck.unitCount + deck.eventCount + deck.upgradeCount).toBe(50);
     expect(deck.cards.find((c) => c.id === "LAW_101")?.isSynergyPick).toBe(true);
-    expect(deck.exportText).toContain("Unit 1 (LAW_101)");
-    expect(deck.exportText).toContain("Sideboard");
 
     const mainNames = new Set(deck.cards.map((c) => c.name));
     expect(mainNames.size).toBe(deck.cards.length);

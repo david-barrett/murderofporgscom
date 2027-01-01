@@ -2,9 +2,7 @@ import { Link } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Check,
   Compass,
-  Copy,
   Cpu,
   Crown,
   Hammer,
@@ -19,6 +17,7 @@ import {
   CardPreviewModal,
   type CardPreviewState,
 } from "../components/CardPreviewModal";
+import { CopyDecklistButton } from "../components/CopyDecklistButton";
 import { DeckShareModal } from "../components/DeckShareModal";
 import { DeckGallery } from "../components/DeckGallery";
 import { AiFeedback } from "../components/AiFeedback";
@@ -55,6 +54,7 @@ import {
   readSynergyOptions,
 } from "../../lib/synergyFinder";
 import { InvalidDeckLinkError, decodeDeckLinkToken, encodeDeckLinkToken } from "../../lib/deckProto";
+import { getMeleeDecklist } from "../../lib/deckText";
 import { findCardData } from "../../lib/deckGrader";
 import { buildMetaStats } from "../../lib/metaStats";
 import cardCache from "../../data/card-cache.json";
@@ -147,7 +147,6 @@ export default function SynergyFinderPage() {
   // A new object each time the page should scroll to the results
   const [reveal, setReveal] = useState<{ always: boolean } | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
-  const [copiedDeck, setCopiedDeck] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [previewCard, setPreviewCard] = useState<CardPreviewState | null>(null);
 
@@ -175,7 +174,6 @@ export default function SynergyFinderPage() {
     setErrorMsg(null);
     setLinkError(null);
     setBuilt(null);
-    setCopiedDeck(false);
     setShowShareModal(false);
   };
 
@@ -1032,18 +1030,7 @@ export default function SynergyFinderPage() {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await navigator.clipboard?.writeText(builtDeck.exportText);
-                            setCopiedDeck(true);
-                            setTimeout(() => setCopiedDeck(false), 2000);
-                          }}
-                          className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-xl text-xs border border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
-                        >
-                          {copiedDeck ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                          {copiedDeck ? "Copied!" : "Copy Decklist"}
-                        </button>
+                        {shareableBuiltDeck && <CopyDecklistButton deck={shareableBuiltDeck} />}
                         {graderLink && (
                           <Link
                             to={graderLink}
@@ -1094,12 +1081,7 @@ export default function SynergyFinderPage() {
                       <AiFeedback
                         key={`${traceId}-deck`}
                         traceId={traceId}
-                        builtDeck={[
-                          `Leader: ${selectedLeader?.name} (${selectedLeader?.id})`,
-                          `Base: ${shareableBuiltDeck?.base.name || "Any"} (${shareableBuiltDeck?.base.id || "none"})`,
-                          "",
-                          builtDeck.exportText,
-                        ].join("\n")}
+                        builtDeck={shareableBuiltDeck && getMeleeDecklist(shareableBuiltDeck)}
                       />
                     )}
                   </div>

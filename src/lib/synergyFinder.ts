@@ -131,7 +131,6 @@ export interface BuiltDeckResult {
   eventCount: number;
   upgradeCount: number;
   curve: Record<string, number>;
-  exportText: string;
   /** Why each card is in the deck, by normalized card ID. Cards without a real reason are left out. */
   cardComments: Record<string, string>;
 }
@@ -1004,9 +1003,6 @@ function finishDeck(
   const sideboard = sortBuiltCards(parts.sideboard);
   const sum = (list: BuiltDeckCard[]) => list.reduce((total, c) => total + c.count, 0);
   const countType = (type: string) => sum(cards.filter((c) => c.type === type));
-  const toText = (list: BuiltDeckCard[]) =>
-    list.map((c) => `${c.count}x ${c.name} (${c.id})`).join("\n");
-
   const curve: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0, "6+": 0 };
   for (const c of cards) curve[costBucketKey(c.cost)] += c.count;
   const sideboardCount = sum(sideboard);
@@ -1021,10 +1017,6 @@ function finishDeck(
     eventCount: countType("Event"),
     upgradeCount: countType("Upgrade"),
     curve,
-    exportText:
-      sideboard.length > 0
-        ? `${toText(cards)}\n\nSideboard (${sideboardCount}):\n${toText(sideboard)}`
-        : toText(cards),
   };
 }
 

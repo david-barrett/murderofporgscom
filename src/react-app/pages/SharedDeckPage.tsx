@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Copy, Crosshair, Download, Image as ImageIcon } from "lucide-react";
 import { Seo } from "../components/Seo";
+import { CopyDecklistButton } from "../components/CopyDecklistButton";
 import { PageViewMetrics } from "../components/PageViewMetrics";
 import { ErrorCard } from "../components/ErrorCard";
 import { INVALID_DECK_METRICS_SLUG, SilentPageView } from "../components/SilentPageView";
@@ -120,12 +121,14 @@ function SharedDeck({ token, deck, seed }: { token: string; deck: Deck; seed: nu
                   {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
                   {copied ? "Copied!" : "Copy Link"}
                 </button>
+                <CopyDecklistButton deck={deck} />
                 <Link
                   to={`/deckgrader?d=${encodeURIComponent(token)}`}
+                  state={{ autoGrade: true }}
                   className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold rounded-xl text-xs border border-slate-700 transition inline-flex items-center gap-1.5"
                 >
                   <Crosshair size={14} />
-                  Open in Grader
+                  Grade This Deck
                 </Link>
               </>
             )}
