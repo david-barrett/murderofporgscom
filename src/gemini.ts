@@ -6,6 +6,12 @@ type LangfuseEnv = {
 	LANGFUSE_BASE_URL?: string;
 };
 
+/**
+ * Label on every trace and score, so that local test runs can be told apart.
+ * Set by the build, so a deployed Worker always sends "production".
+ */
+const LANGFUSE_ENVIRONMENT = import.meta.env.DEV ? "development" : "production";
+
 /** Base URL and login for Langfuse, or null if its keys aren't set. */
 function getLangfuseConfig(env: LangfuseEnv): { baseUrl: string; authorization: string } | null {
 	if (!env.LANGFUSE_PUBLIC_KEY || !env.LANGFUSE_SECRET_KEY) return null;
@@ -40,6 +46,7 @@ export async function sendLangfuseFeedback(env: LangfuseEnv, feedback: AiFeedbac
 				name,
 				value: feedback.rating === "good" ? 1 : 0,
 				dataType: "BOOLEAN",
+				environment: LANGFUSE_ENVIRONMENT,
 				...(feedback.comment ? { comment: feedback.comment } : {}),
 				...(feedback.builtDeck ? { metadata: { deck: feedback.builtDeck } } : {}),
 			},
@@ -107,6 +114,7 @@ async function sendLangfuseGeneration(
 	const spanId = generateHexId(8);
 
 	const rawAttributes: Array<{ key: string; value: OtlpAnyValue } | null> = [
+		toOtlpAttribute("langfuse.environment", LANGFUSE_ENVIRONMENT),
 		toOtlpAttribute("langfuse.trace.name", payload.name),
 		toOtlpAttribute("langfuse.observation.type", "generation"),
 		toOtlpAttribute("gen_ai.request.model", payload.model),
