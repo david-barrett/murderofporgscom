@@ -1,5 +1,7 @@
 // Saves recent top 8 tournament decks to src/data/meta-decks-v2.json.
 // Cards are stored as IDs and counts. The card cache supplies the rest.
+// If the download fails or is too slow, the saved decks stay as they are, so that
+// this API can't block a deploy.
 
 import fs from 'fs';
 import path from 'path';
@@ -9,9 +11,12 @@ import { findCardData } from '../src/lib/deckGrader.ts';
 import { getCardKey, isPremierSet } from '../src/lib/legality.ts';
 
 const DECK_COUNT = 100;
+/** The API often takes about a minute. */
+const TIME_LIMIT_MS = 90_000;
 const API_URL = `https://swumetastats.com/api/decklists?placement=top8&take=${DECK_COUNT}`;
 
 const dataDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/data');
+const decksPath = path.join(dataDir, 'meta-decks-v2.json');
 
 interface ApiDeck {
   leaderName?: string;
@@ -41,7 +46,7 @@ async function fetchMetaDecks() {
   console.log('Fetching tournament meta decklists...');
   const cardCache = JSON.parse(fs.readFileSync(path.join(dataDir, 'card-cache.json'), 'utf8'));
 
-  const response = await fetch(API_URL, { signal: AbortSignal.timeout(120_000) });
+  const response = await fetch(API_URL, { signal: AbortSignal.timeout(TIME_LIMIT_MS) });
   if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
   const decklists: ApiDeck[] = (await response.json()).decklists ?? [];
 
@@ -84,11 +89,15 @@ async function fetchMetaDecks() {
   }
   // One deck per line keeps the file small and its diffs readable.
   const lines = Object.entries(saved).map(([key, deck]) => `${JSON.stringify(key)}: ${JSON.stringify(deck)}`);
-  fs.writeFileSync(path.join(dataDir, 'meta-decks-v2.json'), `{\n${lines.join(',\n')}\n}\n`);
+  fs.writeFileSync(decksPath, `{\n${lines.join(',\n')}\n}\n`);
   console.log(`Saved ${count} decks to src/data/meta-decks-v2.json (${skipped} skipped).`);
 }
 
 fetchMetaDecks().catch((err) => {
+  if (fs.existsSync(decksPath)) {
+    console.warn('Warning: top 8 deck download failed, using the saved decks:', err.message);
+    return;
+  }
   console.error('❌ Meta deck sync error:', err.message);
   process.exitCode = 1;
 });
