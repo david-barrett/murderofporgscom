@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { callGeminiWithTrace, generateHexId } from "../gemini"
+import { callGeminiWithTrace, generateHexId, isLangfuseConfigured, sendLangfuseFeedback } from "../gemini"
+import { parseAiFeedback } from "../lib/aiFeedback"
 import { parseCoachAnalysis, parseSynergyAnalysis } from "../lib/aiResponses"
 import { getDeckPreview } from "../lib/deckPreview"
 import { type CardCache, Deck } from "../lib/decks"
@@ -37,6 +38,7 @@ function isValidSlug(slug: string): boolean {
 
 interface WorkerEnv extends Env {
 	GEMINI_API_KEY?: string;
+	LANGFUSE_SECRET_KEY?: string;
 	ENABLE_GEMINI_INTERACTIONS?: string;
 	KARABAST_COOKIE?: string;
 	KARABAST_COOKE?: string;
@@ -339,7 +341,7 @@ async function runGeminiPromptWithFallback(params: {
 	prompt: string;
 	forceInteractions?: boolean;
 	maxTotalMs?: number;
-}): Promise<{ text: string; errorText: string }> {
+}): Promise<{ text: string; errorText: string; traceId?: string }> {
 	const {
 		c,
 		apiKey,
@@ -387,7 +389,8 @@ async function runGeminiPromptWithFallback(params: {
 		}
 	}
 
-	return { text, errorText };
+	// Without Langfuse there is no trace to attach feedback to.
+	return { text, errorText, traceId: isLangfuseConfigured(c.env) ? traceId : undefined };
 }
 
 // ── AI Coach Endpoint ───────────────────────────────────────────────
@@ -501,7 +504,7 @@ ${sanitizedDeck ? JSON.stringify(sanitizedDeck) : "N/A"}
 `;
 		const forceInteractions =
 			c.req.query("interactions") === "1" || body.testInteractions === true;
-		const { text: rawContent, errorText: lastErrorText } =
+		const { text: rawContent, errorText: lastErrorText, traceId } =
 			await runGeminiPromptWithFallback({
 				c,
 				apiKey,
@@ -529,6 +532,7 @@ ${sanitizedDeck ? JSON.stringify(sanitizedDeck) : "N/A"}
 			success: true,
 			configured: true,
 			source: "gemini",
+			traceId,
 			analysis,
 		});
 	} catch (e: any) {
@@ -662,7 +666,7 @@ Legal Candidate Pool (${candidates.length} cards):
 ${compactPool}
 `;
 
-		const { text: rawContent, errorText: lastErrorText } =
+		const { text: rawContent, errorText: lastErrorText, traceId } =
 			await runGeminiPromptWithFallback({
 				c,
 				apiKey,
@@ -690,6 +694,7 @@ ${compactPool}
 			success: true,
 			configured: true,
 			source: "gemini",
+			traceId,
 			analysis,
 		});
 	} catch (e: any) {
@@ -698,6 +703,21 @@ ${compactPool}
 			500,
 		);
 	}
+});
+
+// ── Feedback on AI Answers ──────────────────────────────────────────
+app.post("/api/feedback", async (c) => {
+	const feedback = parseAiFeedback(await c.req.json().catch(() => null));
+	if (!feedback) {
+		return c.json({ success: false, error: "Invalid feedback." }, 400);
+	}
+	const saved = await sendLangfuseFeedback(c.env, feedback).catch((err) => {
+		console.error("Langfuse feedback failed:", err);
+		return false;
+	});
+	return saved
+		? c.json({ success: true })
+		: c.json({ success: false, error: "Could not save feedback." }, 502);
 });
 
 // ── Local Dev Karabast Wrapped Pull ─────────────────────────────────

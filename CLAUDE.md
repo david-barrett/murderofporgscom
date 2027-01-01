@@ -40,7 +40,7 @@ Feature ideas are logged in `FEATURE_IDEAS.md`.
 - `src/react-app`: pages, components and layout. Routes are in `App.tsx`, and every page except home and not-found loads on demand
   - `lib/consts.ts`: set colours, ban lists and special card rules. Rotation dates are worked out from `sets-cache.json`
 - `src/worker/index.ts`: all `/api` routes
-- `src/gemini.ts`: Gemini calls with Langfuse tracing
+- `src/gemini.ts`: Gemini calls with Langfuse tracing. The AI routes return a `traceId`, and `/api/feedback` saves a user's rating to that trace as a `user-feedback` score
 - `src/data`: generated card, set and meta deck caches. Change the scripts, not the JSON
 - `content`: blog posts, tags and authors. Velite compiles them to `.velite`, imported as `#velite`
 
@@ -57,6 +57,8 @@ The "builder" is the Leader Synergy page (`/synergy`), after "Build 50-Card Deck
 ## Share links
 
 `/deck?d=<token>` holds the whole deck, with nothing stored on the server. The token is a base64url protobuf, and the schema is in a comment in `deckProto.ts`.
+
+The grader takes the same token: `/deckgrader?d=<token>&tab=<tab>`. It rewrites the address when the deck or tab changes.
 
 Links already shared must keep working:
 

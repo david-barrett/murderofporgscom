@@ -1,3 +1,58 @@
+import type { AiFeedback } from "./lib/aiFeedback";
+
+type LangfuseEnv = {
+	LANGFUSE_PUBLIC_KEY?: string;
+	LANGFUSE_SECRET_KEY?: string;
+	LANGFUSE_BASE_URL?: string;
+};
+
+/** Base URL and login for Langfuse, or null if its keys aren't set. */
+function getLangfuseConfig(env: LangfuseEnv): { baseUrl: string; authorization: string } | null {
+	if (!env.LANGFUSE_PUBLIC_KEY || !env.LANGFUSE_SECRET_KEY) return null;
+	return {
+		baseUrl: (env.LANGFUSE_BASE_URL || "https://cloud.langfuse.com").replace(/\/+$/, ""),
+		authorization: `Basic ${btoa(`${env.LANGFUSE_PUBLIC_KEY}:${env.LANGFUSE_SECRET_KEY}`)}`,
+	};
+}
+
+export function isLangfuseConfigured(env: LangfuseEnv): boolean {
+	return getLangfuseConfig(env) !== null;
+}
+
+/** Attach a user's rating to the trace of the AI answer. Returns whether it was saved. */
+export async function sendLangfuseFeedback(env: LangfuseEnv, feedback: AiFeedback): Promise<boolean> {
+	const langfuse = getLangfuseConfig(env);
+	if (!langfuse) return false;
+
+	const name = "user-feedback";
+	const res = await fetch(`${langfuse.baseUrl}/api/public/scores`, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: langfuse.authorization,
+		},
+		signal: AbortSignal.timeout(8000),
+		body: JSON.stringify([
+			{
+				// The same visitor's later rating or comment replaces their earlier one.
+				id: `${name}-${feedback.traceId}-${feedback.visitorId}`,
+				traceId: feedback.traceId,
+				name,
+				value: feedback.rating === "good" ? 1 : 0,
+				dataType: "BOOLEAN",
+				...(feedback.comment ? { comment: feedback.comment } : {}),
+			},
+		]),
+	});
+	// Langfuse answers 207 when it rejects a score.
+	const saved = res.ok && res.status !== 207;
+	if (!saved) {
+		const errBody = await res.text().catch(() => "");
+		console.warn(`Langfuse feedback failed (${res.status}): ${errBody}`);
+	}
+	return saved;
+}
+
 export function generateHexId(bytes: number): string {
 	const arr = new Uint8Array(bytes);
 	crypto.getRandomValues(arr);
@@ -30,11 +85,7 @@ function isoToUnixNanoString(iso: string): string {
 }
 
 async function sendLangfuseGeneration(
-	env: {
-		LANGFUSE_PUBLIC_KEY?: string;
-		LANGFUSE_SECRET_KEY?: string;
-		LANGFUSE_BASE_URL?: string;
-	},
+	env: LangfuseEnv,
 	payload: {
 		traceId: string; // 32-char hex string (16 bytes)
 		name: string;
@@ -49,10 +100,9 @@ async function sendLangfuseGeneration(
 		metadata?: Record<string, unknown>;
 	},
 ): Promise<void> {
-	if (!env.LANGFUSE_PUBLIC_KEY || !env.LANGFUSE_SECRET_KEY) return;
+	const langfuse = getLangfuseConfig(env);
+	if (!langfuse) return;
 
-	const baseUrl = (env.LANGFUSE_BASE_URL || "https://cloud.langfuse.com").replace(/\/+$/, "");
-	const auth = btoa(`${env.LANGFUSE_PUBLIC_KEY}:${env.LANGFUSE_SECRET_KEY}`);
 	const spanId = generateHexId(8);
 
 	const rawAttributes: Array<{ key: string; value: OtlpAnyValue } | null> = [
@@ -112,11 +162,11 @@ async function sendLangfuseGeneration(
 		],
 	};
 
-	const res = await fetch(`${baseUrl}/api/public/otel/v1/traces`, {
+	const res = await fetch(`${langfuse.baseUrl}/api/public/otel/v1/traces`, {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
-			Authorization: `Basic ${auth}`,
+			Authorization: langfuse.authorization,
 			"x-langfuse-ingestion-version": "4",
 		},
 		body: JSON.stringify(otlpBody),

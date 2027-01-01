@@ -17,5 +17,6 @@ A log of things we could build. Add new ideas to the top of the list, and move t
 
 | Feature | Shipped |
 |---|---|
+| Good, bad and comment feedback on AI answers, saved to Langfuse | 2027-01-01 |
 | Link previews for shared decks in WhatsApp and Discord | 2027-01-01 |
 | Deck share links and images | 2027-01-01 |

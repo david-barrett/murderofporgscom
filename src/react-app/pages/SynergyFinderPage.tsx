@@ -19,6 +19,7 @@ import {
   type CardPreviewState,
 } from "../components/CardPreviewModal";
 import { DeckShareModal } from "../components/DeckShareModal";
+import { AiFeedback } from "../components/AiFeedback";
 import { ASPECT_CONFIG } from "../lib/consts";
 import {
   type CardCache,
@@ -100,6 +101,7 @@ export default function SynergyFinderPage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [source, setSource] = useState<"gemini" | "heuristic" | null>(null);
+  const [traceId, setTraceId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<SynergyAnalysisResult | null>(null);
   const [builtDeck, setBuiltDeck] = useState<BuiltDeckResult | null>(null);
@@ -219,6 +221,7 @@ export default function SynergyFinderPage() {
       if (res.ok && data.success && data.analysis) {
         setResult(data.analysis as SynergyAnalysisResult);
         setSource("gemini");
+        setTraceId(data.traceId ?? null);
         setIsLoading(false);
         return;
       }
@@ -766,6 +769,10 @@ export default function SynergyFinderPage() {
                 );
               })}
             </div>
+
+            {source === "gemini" && traceId && (
+              <AiFeedback key={traceId} traceId={traceId} />
+            )}
           </section>
         )}
 

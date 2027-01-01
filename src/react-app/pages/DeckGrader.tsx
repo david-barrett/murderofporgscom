@@ -12,6 +12,7 @@ import { PageViewMetrics } from "../components/PageViewMetrics";
 import { Seo } from '../components/Seo';
 import { CardPreviewModal, type CardPreviewState } from '../components/CardPreviewModal';
 import { DeckShareModal } from '../components/DeckShareModal';
+import { AiFeedback } from '../components/AiFeedback';
 import { decodeDeckLinkToken, encodeDeckLinkToken } from '../../lib/deckProto';
 import { ASPECT_CONFIG, SET_CONFIG } from '../lib/consts';
 import {
@@ -218,6 +219,7 @@ export default function DeckGrader() {
   const [showTargetExplainer, setShowTargetExplainer] = useState(false);
   const [aiAnalysis, setAiAnalysis] = useState<AiCoachAnalysis | null>(null);
   const [aiSource, setAiSource] = useState<'gemini' | 'heuristic' | null>(null);
+  const [aiTraceId, setAiTraceId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [loadingPhraseIdx, setLoadingPhraseIdx] = useState(0);
@@ -482,6 +484,7 @@ const mainDeckPool = useMemo(
       if (res.ok && data.success && data.analysis && data.source === 'gemini') {
         setAiAnalysis(data.analysis);
         setAiSource('gemini');
+        setAiTraceId(data.traceId ?? null);
         setAiError(null);
         setIsAnalyzing(false);
         return;
@@ -1420,6 +1423,10 @@ const mainDeckPool = useMemo(
                           ))}
                         </div>
                       </div>
+                    )}
+
+                    {aiSource === 'gemini' && aiTraceId && (
+                      <AiFeedback key={aiTraceId} traceId={aiTraceId} />
                     )}
                   </div>
                 ) : (
