@@ -54,6 +54,8 @@ export interface Deck {
   base: Card;
   main: DeckCard[];
   side: DeckCard[];
+  /** Set when this site's builder made the deck from an AI answer. Left out otherwise. */
+  builtByAi?: true;
 }
 
 export type DrawnCard = {

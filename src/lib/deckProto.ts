@@ -41,6 +41,7 @@ export interface DeckProtoData {
   base: ProtoCardEntry;
   main: ProtoDeckEntry[];
   side: ProtoDeckEntry[];
+  builtByAi?: true;
 }
 
 export function cardIdToProtoEntry(rawId: string): ProtoCardEntry {
@@ -88,6 +89,7 @@ export function protoEntryToCardId(entry: ProtoCardEntry): string {
 //   repeated uint32 side_3 = 11;
 //   repeated uint32 side_other = 12;
 //   repeated uint32 side_other_counts = 13;
+//   bool built_by_ai = 14;                  // left out when false
 // }
 
 /** Bump when the layout changes, and keep decoding the older versions. */
@@ -96,6 +98,7 @@ const CARD_NUMBER_BITS = 9;
 const MAX_CARD_NUMBER = (1 << CARD_NUMBER_BITS) - 1;
 const MAIN_FIRST_FIELD = 4;
 const SIDE_FIRST_FIELD = 9;
+const BUILT_BY_AI_FIELD = 14;
 
 function packCard(entry: ProtoCardEntry): number {
   if (entry.cardNumber > MAX_CARD_NUMBER) {
@@ -197,6 +200,7 @@ export function encodeDeckProto(data: DeckProtoData): Uint8Array {
   writeUint32Field(out, 3, packCard(data.base));
   writeSection(out, MAIN_FIRST_FIELD, data.main);
   writeSection(out, SIDE_FIRST_FIELD, data.side);
+  writeUint32Field(out, BUILT_BY_AI_FIELD, data.builtByAi ? 1 : 0);
   return new Uint8Array(out);
 }
 
@@ -240,6 +244,7 @@ export function decodeDeckProto(buf: Uint8Array): DeckProtoData {
     base: unpackCard(fields.get(3)?.[0] ?? 0),
     main: readSection(fields, MAIN_FIRST_FIELD),
     side: readSection(fields, SIDE_FIRST_FIELD),
+    ...(fields.get(BUILT_BY_AI_FIELD)?.[0] ? { builtByAi: true } : {}),
   };
 }
 
@@ -300,7 +305,13 @@ function deckToProtoData(deck: Deck): DeckProtoData {
     base: cardIdToProtoEntry(deck.base.id),
     main: toProtoDeckEntries(deck.main),
     side: toProtoDeckEntries(deck.side),
+    ...(deck.builtByAi ? { builtByAi: true } : {}),
   };
+}
+
+/** The starfield seed comes from the cards alone, so the same deck always gets the same stars. */
+function getSeed(data: DeckProtoData): number {
+  return hashProtoBytes(encodeDeckProto({ ...data, builtByAi: undefined }));
 }
 
 /**
@@ -308,16 +319,15 @@ function deckToProtoData(deck: Deck): DeckProtoData {
  * 32-bit proto hash used as the starfield seed. The deck name is not included.
  */
 export function encodeDeckLinkToken(deck: Deck): { token: string; seed: number } {
-  const protoBytes = encodeDeckProto(deckToProtoData(deck));
-  return { token: toBase64Url(protoBytes), seed: hashProtoBytes(protoBytes) };
+  const data = deckToProtoData(deck);
+  return { token: toBase64Url(encodeDeckProto(data)), seed: getSeed(data) };
 }
 
 export function decodeDeckLinkToken(
   token: string,
   cardCache: CardCache
 ): { deck: Deck; seed: number } {
-  const protoBytes = fromBase64Url(token.trim());
-  const parsed = decodeDeckProto(protoBytes);
+  const parsed = decodeDeckProto(fromBase64Url(token.trim()));
   const toRawCard = (entry: ProtoDeckEntry) => ({
     id: protoEntryToCardId(entry.card),
     count: entry.count,
@@ -333,10 +343,11 @@ export function decodeDeckLinkToken(
     cardCache
   );
 
-  return { deck, seed: hashProtoBytes(protoBytes) };
+  if (parsed.builtByAi) deck.builtByAi = true;
+  return { deck, seed: getSeed(parsed) };
 }
 
 /** Synchronous helper for computing the starfield seed directly from a Deck. */
 export function getDeckProtoSeed(deck: Deck): number {
-  return hashProtoBytes(encodeDeckProto(deckToProtoData(deck)));
+  return getSeed(deckToProtoData(deck));
 }

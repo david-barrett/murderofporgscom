@@ -111,6 +111,26 @@ describe("deckProto", () => {
     expect(encodeDeckLinkToken(deck).token).toBe(token);
   });
 
+  it("marks AI-built decks without changing the cards, the seed or other links", () => {
+    const decks = Object.values(metaDecks as Record<string, RawDeck>).slice(0, 20);
+    for (const raw of decks) {
+      const deck = parseMetaDeck(raw, cardCache as CardCache);
+      const plain = encodeDeckLinkToken(deck);
+      const marked = encodeDeckLinkToken({ ...deck, builtByAi: true });
+      expect(marked.token.length - plain.token.length).toBeLessThanOrEqual(3);
+      expect(marked.seed).toBe(plain.seed);
+      expect(getDeckProtoSeed({ ...deck, builtByAi: true })).toBe(plain.seed);
+
+      const fromPlain = decodeDeckLinkToken(plain.token, cardCache as CardCache);
+      const fromMarked = decodeDeckLinkToken(marked.token, cardCache as CardCache);
+      expect(fromPlain.deck).not.toHaveProperty("builtByAi");
+      expect(fromMarked).toEqual({ seed: plain.seed, deck: { ...fromPlain.deck, builtByAi: true } });
+      // The grader encodes the deck again for its own address.
+      expect(encodeDeckLinkToken(fromPlain.deck).token).toBe(plain.token);
+      expect(encodeDeckLinkToken(fromMarked.deck).token).toBe(marked.token);
+    }
+  });
+
   it("rejects damaged links, other versions and cards without a known ID", () => {
     const bytes = encodeDeckProto({
       leader: cardIdToProtoEntry("HMW_014"),

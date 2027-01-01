@@ -226,6 +226,7 @@ async function runGeminiPromptWithFallback(params: {
 	temperature?: number;
 	forceInteractions?: boolean;
 	maxTotalMs?: number;
+	metadata?: Record<string, unknown>;
 }): Promise<{ text: string; errorText: string; traceId?: string }> {
 	const {
 		c,
@@ -236,6 +237,7 @@ async function runGeminiPromptWithFallback(params: {
 		temperature,
 		forceInteractions = false,
 		maxTotalMs = 25000,
+		metadata,
 	} = params;
 
 	const traceId = generateHexId(16);
@@ -265,6 +267,7 @@ async function runGeminiPromptWithFallback(params: {
 			timeoutMs: step.timeoutMs,
 			responseSchema,
 			temperature,
+			metadata,
 		});
 
 		if (res.text) {
@@ -297,7 +300,7 @@ app.post("/api/coach", async (c) => {
 	}
 
 	try {
-		const body = await c.req.json<{ deck?: unknown; testInteractions?: boolean }>();
+		const body = await c.req.json<{ deck?: unknown; builtByAi?: unknown; testInteractions?: boolean }>();
 		const cards = cardCache as CardCache;
 		const request = readRequestDeck(body?.deck, cards);
 		if ("error" in request) {
@@ -337,6 +340,8 @@ app.post("/api/coach", async (c) => {
 				// Keeps grades as steady as possible
 				temperature: 0,
 				forceInteractions,
+				// Only a label for filtering. It must not change the prompt or the saved grade's key.
+				metadata: { builtByAi: String(body.builtByAi === true) },
 			});
 
 		if (!rawContent) {

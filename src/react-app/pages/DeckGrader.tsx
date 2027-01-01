@@ -80,7 +80,9 @@ const TAB_IDS = ['overview', 'matchup', 'sideboard', 'hand', 'ai'];
 /** Resolve a saved meta deck, SWUDB import or shared deck to a full Deck. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function resolveDeckSource(source: any, cache: CardCache): Deck {
-  return source._source === 'swudb' ? parseSWUDBDeck(source, cache) : parseMetaDeck(source, cache);
+  if (source._source !== 'swudb') return parseMetaDeck(source, cache);
+  const deck = parseSWUDBDeck(source, cache);
+  return source.builtByAi === true ? { ...deck, builtByAi: true } : deck;
 }
 
 /** The `d` value for a deck, or null if it has a card that links can't hold. */
@@ -105,6 +107,7 @@ function toSharedDeckSource(deck: Deck) {
     base: { id: deck.base.id, count: 1 },
     deck: deck.main.map((c) => ({ id: c.id, count: c.count })),
     sideboard: deck.side.map((c) => ({ id: c.id, count: c.count })),
+    builtByAi: deck.builtByAi,
   };
 }
 
@@ -523,7 +526,7 @@ const mainDeckPool = useMemo(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(150000),
-        body: JSON.stringify({ deck: currentDeck }),
+        body: JSON.stringify({ deck: currentDeck, builtByAi: currentDeck.builtByAi === true }),
       });
 
       const data = await res.json().catch(() => ({}));

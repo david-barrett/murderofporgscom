@@ -330,6 +330,7 @@ export default function SynergyFinderPage() {
       },
       CACHE
     );
+    if (source === "gemini") deck.builtByAi = true;
     const view = createDeckView(deckResult, deck);
     setBuilt(view);
     updateAddress(view.token);

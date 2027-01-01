@@ -20,6 +20,7 @@ describe("buildCoachPrompt", () => {
     );
     const params = { deck, aspects, analysis, cardCache: cache, metaStats, format: "premier" as const };
     const prompt = buildCoachPrompt(params);
+    expect(buildCoachPrompt({ ...params, deck: { ...deck, builtByAi: true } })).toBe(prompt);
     expect(prompt).toContain(`recent Premier top 8 decks: ${analysis.provenPercent}%`);
     for (const card of deck.main) expect(prompt).toContain(card.name);
     expect(prompt).not.toMatch(/undefined|NaN|\[object/);
